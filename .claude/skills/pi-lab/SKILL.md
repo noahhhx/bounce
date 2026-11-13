@@ -58,6 +58,21 @@ scp -i ~/.ssh/bounce_pi_ed25519 -o UserKnownHostsFile=~/.cache/bounce/pi/known_h
 4-core Cortex-A53. Build on this machine and copy the results across.
 Never compile Rust on the Pi.
 
+## Put a client build on the Pi
+
+```sh
+$PI deploy        # cross-builds bounce-client, installs /usr/local/bin/bounce-client, checks it
+```
+
+It is idempotent, and it fails if the binary isn't aarch64 or the Pi can't
+load it. `bounce-client` has no `--help`, so `UnknownFlag("--help")` from
+the Pi means the binary started. To run it against a server on this host,
+tunnel the port instead of opening the host firewall: `ssh -R
+7400:10.12.0.1:7400 ... bounce-client --server 127.0.0.1:7400 ...`. Without
+an HDMI display attached, `--output alsa` fails to open the card (`Unknown
+error 524`), as `aplay` does. Details are in the README's "Deploy
+bounce-client".
+
 ## Prove a change survives reboots
 
 ```sh

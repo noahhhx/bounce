@@ -25,8 +25,11 @@ yet proven on real hardware.
 
 ## Deployment
 
-5. **Cross-compiled builds** for the Pi Zero W (armv6) and the Zero 2 W
-   (aarch64).
+5. **Cross-compiled builds.** The Zero 2 W (aarch64) is done.
+   `cargo build --release -p bounce-client --target aarch64-unknown-linux-gnu`
+   works in the devenv shell, and `provisioning/pi/bin/pi deploy` installs
+   the result. It runs on a real Zero 2 W against Raspberry Pi OS Trixie.
+   Still open: the Zero W (armv6), which this setup does not cover.
 6. **systemd units** for the server and the client. The updater assumes
    systemd runs the `current` symlink.
 7. **Pi setup guide.** `docs/setup/raspberry-pi.md` is a placeholder.

@@ -21,7 +21,7 @@ Agents should follow the runbook in
 | `rootfs/` | Files installed on the Pi, as their final paths. `build-image` embeds them in `user-data`, `pi apply` installs them on a running Pi, and `pi doctor` checks the Pi against them. |
 | `bin/build-image` | Builds a ready-to-flash image as the normal user |
 | `bin/flash-sd` | Writes the image to an SD card. This is the only step that needs root. |
-| `bin/pi` | Drives a connected Pi: `ssh`, `doctor`, `apply`, `recover-link`, `reboot-test` |
+| `bin/pi` | Drives a connected Pi: `ssh`, `doctor`, `apply`, `deploy`, `recover-link`, `reboot-test` |
 
 The scripts need `curl`, `jq`, `yq` (yq-go), `mtools`, `cloud-init`,
 `netplan` and `xz`. The devenv shell provides all of them. Outside it, run
@@ -215,6 +215,47 @@ port:
 - Five reboots passed with no TX timeouts: three run by hand and two by
   `reboot-test`.
 
+## Deploy bounce-client
+
+```sh
+provisioning/pi/bin/pi deploy             # build for aarch64, install, check
+provisioning/pi/bin/pi deploy path/to/bounce-client   # install a binary you built
+```
+
+`deploy` builds `bounce-client` for `aarch64-unknown-linux-gnu`, refuses
+anything that isn't an aarch64 binary using `/lib/ld-linux-aarch64.so.1`,
+and installs it at `/usr/local/bin/bounce-client`. It copies to a temporary
+file, then renames it into place, so a running client is never half
+replaced. A Pi that already has the same SHA-256 is left alone. It then
+runs `sha256sum`, `file`, `ldd` and `bounce-client --help` on the Pi and
+fails if a library is missing. Evidence goes to
+`target/pi-lab/<timestamp>-deploy/`.
+
+The build is a dynamically linked glibc binary:
+
+- The cross compiler and a cross `alsa-lib` come from nixpkgs (see
+  `devenv.nix` and `.cargo/config.toml`). nixpkgs' glibc (2.42) is newer
+  than Trixie's (2.41), but the client only needs symbols up to
+  `GLIBC_2.34`, so it runs against the Pi's own libraries.
+- The ELF interpreter is `/lib/ld-linux-aarch64.so.1` and there is no
+  `RUNPATH`. A stock link would point both into `/nix/store`.
+- It links the system `libasound.so.2` (`libasound2t64` on the Pi), so ALSA
+  finds the Pi's configuration under `/usr/share/alsa`.
+- `rustc` links through `lld` by default, and the nix linker wrapper adds a
+  `RUNPATH` to it. `.cargo/config.toml` selects GNU `ld` with
+  `-fuse-ld=bfd` and `devenv.nix` runs it through an `aarch64-cc` wrapper
+  script for that reason. Keep both.
+- The build supports the Zero 2 W only. The Zero W (armv6) is not covered.
+
+`bounce-client` has no `--help`, so `bounce-client --help` printing
+`bounce-client: UnknownFlag("--help")` is what a healthy start looks like.
+A broken build prints a loader error such as `GLIBC_2.43 not found`.
+
+A client on the Pi can't reach a server on this host over USB until the
+host firewall opens the server's port on the Pi link. For a quick test,
+tunnel instead: add `-R 7400:10.12.0.1:7400` to an `ssh` and start the
+client with `--server 127.0.0.1:7400`.
+
 ## Fix things
 
 | Symptom | Fix |
@@ -232,7 +273,10 @@ port:
   subnet and host profile.
 - **Audio is HDMI only.** The Zero 2 W has no analog output, so a speaker
   needs an I²S DAC HAT or a USB DAC.
-- **No bounce yet.** The image does not install `bounce-client`.
+- **No bounce service yet.** `pi deploy` installs `bounce-client`, but the
+  image does not, and nothing starts it at boot.
+- **No sound without a sink.** With no HDMI display attached, opening the
+  ALSA device fails with `Unknown error 524`, for `aplay` as well.
 - **Fixed defaults.** The user is always `noah` and the timezone
   `Europe/London`. Edit `cloud-init/user-data` to change those.
 - **Release updates are manual.** Move to a newer Raspberry Pi OS by

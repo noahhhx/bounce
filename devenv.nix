@@ -1,5 +1,8 @@
 { pkgs, lib, config, ... }:
 
+let
+  pi = pkgs.pkgsCross.aarch64-multiplatform;
+in
 {
   # https://devenv.sh/packages/
   packages = [
@@ -19,6 +22,7 @@
   languages.rust = {
     enable = true;
     channel = "stable";
+    targets = [ "aarch64-unknown-linux-gnu" ];
     components = [
       "rustc"
       "cargo"
@@ -26,6 +30,11 @@
       "rustfmt"
       "rust-analyzer"
     ];
+  };
+
+  env = {
+    PKG_CONFIG_ALLOW_CROSS = "1";
+    PKG_CONFIG_PATH_aarch64_unknown_linux_gnu = "${pi.alsa-lib.dev}/lib/pkgconfig";
   };
 
   # https://devenv.sh/languages/python/
@@ -39,6 +48,10 @@
 
   # https://devenv.sh/scripts/
   scripts.hello.exec = "echo hello from devenv";
+  scripts.aarch64-cc.exec = ''
+    exec env -u NIX_LDFLAGS NIX_DONT_SET_RPATH_aarch64_unknown_linux_gnu=1 \
+      ${pi.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc "$@"
+  '';
 
   # https://devenv.sh/git-hooks/
   git-hooks.hooks = {

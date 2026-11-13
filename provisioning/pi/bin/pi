@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# Drive a bounce lab Pi attached to this machine over USB. See ../README.md.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+REPO=$(git -C "$HERE" rev-parse --show-toplevel)
+
+# The fixed addressing scheme. It must match rootfs/, cloud-init/network-config
+# and the host's pi-usb-link NetworkManager profile.
+PI_USER=${PI_USER:-noah}
+PI_KEY=${PI_KEY:-$HOME/.ssh/bounce_pi_ed25519}
+PI_USB_IP=10.12.0.2
+HOST_USB_IP=10.12.0.1
+HOST_MAC=02:b0:00:00:00:01
+HOST_PROFILE=pi-usb-link
+STATE=${XDG_CACHE_HOME:-$HOME/.cache}/bounce/pi
+ROOTFS_FILES=(
+  /etc/udev/rules.d/86-bounce-usb-gadget-managed.rules
+  /etc/modprobe.d/bounce-g_ether.conf
+  /etc/systemd/system/bounce-usb-gadget.service
+)
+
+die() { echo "pi: $*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+usage: pi <command> [args]
+
+  ssh [--wifi] [CMD...]   run CMD on the Pi (interactive shell without CMD)
+  wait-link [SECS]        wait for ping and SSH over USB (default 120 s)
+  doctor                  check the host side, the link and the Pi; exit 1 on failure
+  apply                   install this repo's rootfs/ files on a running Pi
+  recover-link            reload the Pi's gadget over Wi-Fi to unwedge the USB link
+  reboot-test [N]         reboot N times (default 3) and prove the link comes back
+  wifi-ip                 print the Pi's last known Wi-Fi address
+  forget                  drop the Pi's saved host keys (after a re-flash)
+
+Evidence from doctor and reboot-test goes to target/pi-lab/<timestamp>/.
+EOF
+}
+
+mkdir -p "$STATE"
+SSH_OPTS=(
+  -i "$PI_KEY" -o IdentitiesOnly=yes -o BatchMode=yes
+  -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
+  -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts"
+  -o LogLevel=ERROR
+)
+
+wifi_ip() { [[ -s $STATE/wifi-ip ]] && cat "$STATE/wifi-ip"; }
+# rssh HOST [CMD...]: SSH with a hard deadline (RSSH_TIMEOUT, default 30 s)
+# so a wedged link fails instead of hanging. An interactive shell has none.
+rssh() {
+  local host=$1; shift
+  if (($#)); then
+    timeout "${RSSH_TIMEOUT:-30}" ssh "${SSH_OPTS[@]}" "$PI_USER@$host" "$@"
+  else
+    ssh "${SSH_OPTS[@]}" -t "$PI_USER@$host"
+  fi
+}
+on_usb() { rssh "$PI_USB_IP" "$@"; }
+on_wifi() {
+  local ip; ip=$(wifi_ip) || die "no Wi-Fi address known yet. Run 'pi doctor' once while USB works."
+  rssh "$ip" "$@"
+}
+
+evidence_dir() {
+  local d
+  d=$REPO/target/pi-lab/$(date +%Y%m%d-%H%M%S)-$1
+  mkdir -p "$d"
+  ln -sfn "$d" "$REPO/target/pi-lab/latest"
+  echo "$d"
+}
+
+host_iface() { ip -br link | awk -v m="$HOST_MAC" '$3 == m {print $1; exit}'; }
+
+# Kernel TX watchdog hits on the gadget interface since it last enumerated.
+# Any hit means the host side is (or was) wedged.
+watchdog_hits() {
+  local iface=$1
+  journalctl -k -b --no-pager -o cat 2>/dev/null \
+    | awk -v mac="$HOST_MAC" -v pat="$iface: NETDEV WATCHDOG" \
+        'index($0, "CDC Ethernet Device, " mac) {n = 0} index($0, pat) {n++} END {print n + 0}'
+}
+
+usb_up() { ping -c1 -W1 "$PI_USB_IP" >/dev/null 2>&1 && RSSH_TIMEOUT=10 on_usb true 2>/dev/null; }
+
+wait_link() {
+  local deadline=$((SECONDS + ${1:-120}))
+  until usb_up; do
+    ((SECONDS < deadline)) || return 1
+    sleep 2
+  done
+}
+
+usb_boot_id() { RSSH_TIMEOUT=10 on_usb cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+
+cmd_doctor() {
+  local ev fails=0 iface out line
+  ev=$(evidence_dir doctor)
+  report() { # status name detail
+    printf '%-5s %-18s %s\n' "$1" "$2" "$3" | tee -a "$ev/doctor.txt"
+    [[ $1 == FAIL ]] && fails=$((fails + 1))
+    return 0
+  }
+
+  iface=$(host_iface)
+  if [[ -z $iface ]]; then
+    report FAIL host-iface "no interface with MAC $HOST_MAC: is the Pi plugged into its USB data port and booted?"
+  else
+    report ok host-iface "$iface"
+    if nmcli -t -f NAME,DEVICE connection show --active | grep -qx "$HOST_PROFILE:$iface"; then
+      report ok host-profile "$HOST_PROFILE active on $iface"
+    else
+      report FAIL host-profile "$HOST_PROFILE is not active on $iface (is the NixOS pi-usb-link aspect applied?)"
+    fi
+    ip -br -4 addr show "$iface" | grep -q "$HOST_USB_IP/24" \
+      && report ok host-address "$HOST_USB_IP/24" \
+      || report FAIL host-address "$iface lacks $HOST_USB_IP/24"
+    ip -4 route show default | grep -q "dev $iface" \
+      && report FAIL host-route "the default route goes through the Pi" \
+      || report ok host-route "default route not via $iface"
+    local hits; hits=$(watchdog_hits "$iface")
+    ((hits == 0)) \
+      && report ok tx-watchdog "no TX timeouts since $iface enumerated" \
+      || report FAIL tx-watchdog "$hits TX timeouts since $iface enumerated: host side wedged, run 'pi recover-link'"
+  fi
+
+  local loss; loss=$(ping -c5 -i0.3 -W2 "$PI_USB_IP" 2>/dev/null | grep -oE '[0-9.]+% packet loss' || echo "100% packet loss")
+  [[ $loss == "0% packet loss" ]] && report ok usb-ping "$loss" || report FAIL usb-ping "$loss to $PI_USB_IP"
+
+  local probe
+  # One SSH round trip gathers every Pi-side fact as key=value lines.
+  probe='
+    . /etc/os-release
+    echo "hostname=$(hostname)"
+    echo "os=$PRETTY_NAME, $(uname -mr)"
+    echo "model=$(tr -d "\0" </proc/device-tree/model)"
+    echo "uptime=$(uptime -p)"
+    echo "cloud_init=$(cloud-init status 2>/dev/null | sed -n "s/^status: //p")"
+    echo "gadget_unit=$(systemctl is-enabled bounce-usb-gadget.service 2>/dev/null)/$(systemctl is-active bounce-usb-gadget.service 2>/dev/null)"
+    echo "usb0=$(nmcli -t -f DEVICE,STATE device | sed -n "s/^usb0://p") $(ip -br -4 addr show usb0 2>/dev/null | awk "{print \$3}")"
+    echo "cmdline_gadget=$(grep -o "modules-load=[^ ]*g_ether[^ ]*" /boot/firmware/cmdline.txt || echo none)"
+    echo "throttled=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)"
+    echo "wifi=$(ip -br -4 addr show wlan0 2>/dev/null | awk "{print \$3}" | cut -d/ -f1)"
+    echo "audio=$(aplay -l 2>/dev/null | grep "^card" | sed "s/,.*//" | paste -sd ";" -)"
+    for f in '"${ROOTFS_FILES[*]}"'; do echo "file $f=$(sha256sum "$f" 2>/dev/null | cut -d" " -f1)"; done
+  '
+  if out=$(RSSH_TIMEOUT=20 on_usb "$probe" 2>"$ev/ssh.err"); then
+    report ok usb-ssh "$PI_USER@$PI_USB_IP"
+  else
+    report FAIL usb-ssh "$(head -1 "$ev/ssh.err")"
+    grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED" "$ev/ssh.err" && report info hint "re-flashed Pi: run 'pi forget'"
+    out=$(RSSH_TIMEOUT=20 rssh "$(wifi_ip || echo none)" "$probe" 2>/dev/null) \
+      || { report FAIL wifi-ssh "Pi unreachable over Wi-Fi too ($(wifi_ip || echo 'address unknown'))"; out=; }
+    [[ -n $out ]] && report warn wifi-ssh "USB down; Pi facts below came over Wi-Fi"
+  fi
+
+  if [[ -n $out ]]; then
+    echo "$out" >"$ev/pi-facts.txt"
+    get() { sed -n "s/^$1=//p" <<<"$out"; }
+    report info pi "$(get hostname): $(get model), $(get os), $(get uptime)"
+    [[ $(get cloud_init) == "done" ]] && report ok cloud-init "done" || report FAIL cloud-init "status: $(get cloud_init)"
+    [[ $(get gadget_unit) == enabled/active ]] && report ok gadget-unit enabled/active \
+      || report FAIL gadget-unit "bounce-usb-gadget.service is $(get gadget_unit); run 'pi apply'"
+    [[ $(get cmdline_gadget) == none ]] && report ok cmdline "g_ether not loaded from cmdline.txt" \
+      || report FAIL cmdline "cmdline.txt loads the gadget early ($(get cmdline_gadget)); run 'pi apply'"
+    [[ $(get usb0) == "connected 10.12.0.2/24" ]] && report ok pi-usb0 "$(get usb0)" || report FAIL pi-usb0 "usb0: $(get usb0)"
+    local f want have
+    for f in "${ROOTFS_FILES[@]}"; do
+      want=$(sha256sum "$HERE/rootfs$f" | cut -d' ' -f1)
+      have=$(sed -n "s|^file $f=||p" <<<"$out")
+      [[ $have == "$want" ]] && report ok rootfs "$f" || report FAIL rootfs "$f differs from the repo; run 'pi apply'"
+    done
+    case $(get throttled) in
+      0x0) report ok power "no under-voltage or throttling since boot" ;;
+      "") report warn power "vcgencmd unavailable" ;;
+      *) report warn power "get_throttled=$(get throttled): check the supply and cable" ;;
+    esac
+    if [[ -n $(get wifi) ]]; then
+      get wifi >"$STATE/wifi-ip"
+      report ok wifi "$(get wifi) (saved for recover-link)"
+    else
+      report warn wifi "wlan0 has no IPv4 address; recover-link needs Wi-Fi"
+    fi
+    report info audio "$(get audio)"
+  fi
+
+  if ((fails)); then
+    report FAIL verdict "$fails check(s) failed ($ev)"
+    return 1
+  fi
+  report ok verdict "healthy ($ev)"
+}
+
+cmd_apply() {
+  local target=usb run=on_usb
+  usb_up || { target=wifi; run=on_wifi; }
+  echo "installing ${#ROOTFS_FILES[@]} files over $target"
+  tar -C "$HERE/rootfs" -cf - "${ROOTFS_FILES[@]#/}" | $run '
+    set -e
+    tmp=$(mktemp -d); tar -C "$tmp" -xf -
+    for f in $(cd "$tmp" && find . -type f); do sudo install -D -m 0644 -o root -g root "$tmp/$f" "/${f#./}"; done
+    rm -rf "$tmp"
+    sudo sed -i "s/ modules-load=dwc2,g_ether//; s/ g_ether\.[a-z_]*=[^ ]*//g" /boot/firmware/cmdline.txt
+    sudo udevadm control --reload
+    sudo systemctl daemon-reload
+    sudo systemctl enable bounce-usb-gadget.service
+  '
+  echo "installed. They take full effect after a reboot ('pi reboot-test 1' reboots and checks)."
+}
+
+cmd_recover_link() {
+  echo "reloading g_ether over Wi-Fi ($(wifi_ip || echo unknown))"
+  on_wifi 'sudo systemctl stop bounce-usb-gadget.service; sudo modprobe -r g_ether 2>/dev/null; sleep 2; sudo systemctl start bounce-usb-gadget.service' \
+    || die "could not reach the Pi over Wi-Fi"
+  wait_link 60 || die "the USB link did not come back within 60 s"
+  echo "USB link is back"
+}
+
+cmd_reboot_test() {
+  local n=${1:-3} ev i before after t0 up dt fails=0 iface hits loss up_s down_s
+  ev=$(evidence_dir reboot-test)
+  usb_up || die "the USB link is down before the test; run 'pi doctor'"
+  for ((i = 1; i <= n; i++)); do
+    before=$(usb_boot_id) || die "could not read boot_id"
+    t0=$SECONDS
+    RSSH_TIMEOUT=10 on_usb 'sudo systemctl reboot' >/dev/null 2>&1 || true
+    up=0
+    while ((SECONDS - t0 < 240)); do
+      sleep 3
+      usb_up || continue
+      after=$(usb_boot_id) || continue
+      [[ $after != "$before" ]] && { up=1; break; }
+    done
+    dt=$((SECONDS - t0))
+    if ((!up)); then
+      echo "cycle $i: FAIL, no new boot over USB within 240 s" | tee -a "$ev/reboot-test.txt"
+      fails=$((fails + 1)); break
+    fi
+    iface=$(host_iface)
+    up_s=$({ TIMEFORMAT=%R; time head -c 20M /dev/zero | RSSH_TIMEOUT=60 on_usb 'cat >/dev/null'; } 2>&1) || up_s=FAIL
+    down_s=$({ TIMEFORMAT=%R; time RSSH_TIMEOUT=60 on_usb 'head -c 20M /dev/zero' >/dev/null; } 2>&1) || down_s=FAIL
+    loss=$(ping -c10 -i0.3 -W2 "$PI_USB_IP" | grep -oE '[0-9.]+% packet loss' || echo "100% packet loss")
+    hits=$(watchdog_hits "$iface")
+    line="cycle $i: back in ${dt}s, 20 MB up ${up_s}s / down ${down_s}s, $loss, $hits TX timeouts"
+    if [[ $up_s == FAIL || $down_s == FAIL || $loss != "0% packet loss" || $hits != 0 ]]; then
+      line="$line  FAIL"; fails=$((fails + 1))
+    fi
+    echo "$line" | tee -a "$ev/reboot-test.txt"
+  done
+  ((fails == 0)) && echo "reboot-test: passed $n of $n ($ev)" | tee -a "$ev/reboot-test.txt" \
+    || { echo "reboot-test: $fails failure(s) ($ev)" | tee -a "$ev/reboot-test.txt"; return 1; }
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+  ssh)
+    if [[ ${1:-} == --wifi ]]; then shift; on_wifi "$@"; else on_usb "$@"; fi ;;
+  wait-link) wait_link "${1:-120}" && echo "USB link up" || die "no USB link within ${1:-120} s" ;;
+  doctor) cmd_doctor ;;
+  apply) cmd_apply ;;
+  recover-link) cmd_recover_link ;;
+  reboot-test) cmd_reboot_test "$@" ;;
+  wifi-ip) wifi_ip || die "unknown; run 'pi doctor' while USB works" ;;
+  forget)
+    for h in "$PI_USB_IP" $(wifi_ip || true); do ssh-keygen -R "$h" -f "$STATE/known_hosts" >/dev/null 2>&1 || true; done
+    echo "forgot host keys for $PI_USB_IP $(wifi_ip || true)" ;;
+  -h|--help|help|"") usage ;;
+  *) usage >&2; die "unknown command: $cmd" ;;
+esac

@@ -1,0 +1,14 @@
+[Unit]
+Description=bounce: USB Ethernet gadget, started once NetworkManager can configure usb0
+# Enumerating before usb0 is up wedges the host-side cdc_ether TX queue.
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe g_ether
+ExecStop=/usr/sbin/modprobe -r g_ether
+
+[Install]
+WantedBy=multi-user.target

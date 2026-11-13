@@ -11,3 +11,12 @@ librespot) and broadcasts the audio stream to lightweight clients (e.g. on
 Pi Zeros attached to speakers). The `web` crate is a Leptos UI that controls
 which clients/zones play and at what volume. The `common` crate holds the
 protocol and domain types shared across the workspace.
+
+## Verifying changes
+
+- `.claude/skills/verify/SKILL.md` runs the server and clients together
+  on this machine over loopback. Use it for any change to the crates.
+- `.claude/skills/pi-lab/SKILL.md` drives a real Raspberry Pi plugged in
+  over USB. Use it to provision, check or test on hardware.
+  `provisioning/pi/README.md` explains how the image, the USB link and
+  the host profile work.

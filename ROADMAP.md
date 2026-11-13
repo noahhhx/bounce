@@ -30,6 +30,9 @@ yet proven on real hardware.
 6. **systemd units** for the server and the client. The updater assumes
    systemd runs the `current` symlink.
 7. **Pi setup guide.** `docs/setup/raspberry-pi.md` is a placeholder.
+   A development lab Pi can already be provisioned and driven over USB
+   with `provisioning/pi/` (see its README), but the image does not
+   install `bounce-client` yet.
 8. **Prebuilt packages.** The docs say you have to build from source.
 
 ## Control UI

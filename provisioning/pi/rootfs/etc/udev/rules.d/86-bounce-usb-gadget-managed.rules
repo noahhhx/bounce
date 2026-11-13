@@ -1,0 +1,2 @@
+# bounce: let NetworkManager manage the g_ether USB link to the dev host (static 10.12.0.2)
+ENV{DEVTYPE}=="gadget", ATTR{address}=="02:b0:00:00:00:02", ENV{NM_UNMANAGED}="0"

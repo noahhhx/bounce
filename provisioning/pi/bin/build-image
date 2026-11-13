@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Build a ready-to-flash Raspberry Pi OS image for a bounce lab Pi.
+# Runs as the normal user: only flash-sd needs root. See ../README.md.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+REPO=$(git -C "$HERE" rev-parse --show-toplevel)
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/bounce/raspios
+
+die() { echo "build-image: $*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+usage: build-image [options]
+
+  --hostname NAME       Pi hostname (default bounce-pi1)
+  --ssh-key FILE        public key to authorize for noah
+                        (default ~/.ssh/bounce_pi_ed25519.pub)
+  --wifi-from-nm CONN   copy SSID and password from this host's
+                        NetworkManager connection (no typing, no plaintext)
+  --wifi-ssid SSID      join SSID; the password comes from \$BOUNCE_WIFI_PSK,
+                        or a hidden prompt
+  --no-wifi             USB link only
+  --wifi-country CC     Wi-Fi regulatory domain (default GB)
+  --out FILE            output image (default target/pi-image/NAME.img)
+
+The image contains the Wi-Fi password. It is written mode 600, and flash-sd
+deletes it after a successful write unless you pass --keep.
+EOF
+}
+
+host=bounce-pi1 key=$HOME/.ssh/bounce_pi_ed25519.pub nm_conn='' ssid='' no_wifi=0 country=GB out=''
+while (($#)); do
+  case $1 in
+    --hostname) host=$2; shift 2 ;;
+    --ssh-key) key=$2; shift 2 ;;
+    --wifi-from-nm) nm_conn=$2; shift 2 ;;
+    --wifi-ssid) ssid=$2; shift 2 ;;
+    --no-wifi) no_wifi=1; shift ;;
+    --wifi-country) country=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "unknown argument: $1" ;;
+  esac
+done
+
+for t in curl xz sha256sum sfdisk jq yq mcopy mtype cloud-init netplan; do
+  command -v "$t" >/dev/null || die "$t not on PATH. Run inside the devenv shell (direnv, or 'devenv shell -- $0 ...')."
+done
+yq --version | grep -q mikefarah || die "yq must be mikefarah/yq (yq-go), as the devenv shell provides."
+
+[[ $host =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "invalid hostname: $host"
+[[ -r $key ]] || die "no public key at $key. Create one with: ssh-keygen -t ed25519 -N '' -f ${key%.pub}"
+pubkey=$(<"$key")
+[[ $pubkey == ssh-* ]] || die "$key does not look like an OpenSSH public key"
+
+# Resolve Wi-Fi before any slow work, so a bad SSID fails fast.
+psk=
+if ((no_wifi)); then
+  [[ -z $nm_conn && -z $ssid ]] || die "--no-wifi conflicts with the other Wi-Fi options"
+elif [[ -n $nm_conn ]]; then
+  ssid=$(nmcli -g 802-11-wireless.ssid connection show "$nm_conn") || die "no NetworkManager connection named $nm_conn"
+  psk=$(nmcli -s -g 802-11-wireless-security.psk connection show "$nm_conn") || true
+  [[ -n $psk ]] || die "can't read the password of $nm_conn. Pass --wifi-ssid and set BOUNCE_WIFI_PSK instead."
+elif [[ -n $ssid ]]; then
+  psk=${BOUNCE_WIFI_PSK:-}
+  [[ -n $psk ]] || { read -rsp "Wi-Fi password for $ssid: " psk; echo; }
+else
+  usage >&2; die "choose --wifi-from-nm, --wifi-ssid or --no-wifi"
+fi
+if ((!no_wifi)); then
+  # WPA2-PSK takes an 8 to 63 character passphrase or a 64-digit hex key.
+  ((${#psk} >= 8 && ${#psk} <= 63)) || [[ $psk =~ ^[0-9a-fA-F]{64}$ ]] \
+    || die "the Wi-Fi password must be 8 to 63 characters (got ${#psk})"
+fi
+
+# Fetch and verify the pinned release.
+source "$HERE/release.env"
+mkdir -p "$CACHE"
+src=$CACHE/$RASPIOS_FILE
+if [[ ! -f $src ]]; then
+  echo "downloading $RASPIOS_FILE"
+  curl -fL --retry 3 -o "$src.part" "$RASPIOS_URL"
+  mv "$src.part" "$src"
+fi
+echo "$RASPIOS_SHA256  $src" | sha256sum -c --quiet - || {
+  mv "$src" "$src.bad"; die "checksum mismatch, moved the download to $src.bad"
+}
+
+# Render the cloud-init files in tmpfs, since network-config holds the password.
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/bounce-image.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+chmod 700 "$work"
+
+HOST=$host KEY=$pubkey yq '.hostname = strenv(HOST) | .users[0].ssh_authorized_keys = [strenv(KEY)]' \
+  "$HERE/cloud-init/user-data" >"$work/user-data"
+while IFS= read -r -d '' f; do
+  rel=${f#"$HERE/rootfs"}
+  P=$rel C=$(<"$f")$'\n' yq -i \
+    '.write_files += [{"path": strenv(P), "content": strenv(C), "owner": "root:root", "permissions": "0644"}] | .write_files[-1].content style="literal"' \
+    "$work/user-data"
+done < <(find "$HERE/rootfs" -type f -print0 | sort -z)
+head -1 "$work/user-data" | grep -qx '#cloud-config' || die "rendered user-data lost its #cloud-config header"
+
+if ((no_wifi)); then
+  yq 'del(.network.wifis)' "$HERE/cloud-init/network-config" >"$work/network-config"
+else
+  SSID=$ssid PSK=$psk CC=$country yq \
+    '.network.wifis.wlan0.regulatory-domain = strenv(CC) | .network.wifis.wlan0.access-points = {strenv(SSID): {"password": strenv(PSK)}}' \
+    "$HERE/cloud-init/network-config" >"$work/network-config"
+fi
+
+cloud-init schema -c "$work/user-data" >/dev/null 2>&1 \
+  || { cloud-init schema -c "$work/user-data" --annotate 2>&1 | grep -v WARNING >&2; die "user-data fails the cloud-init schema"; }
+# Raspberry Pi OS hands network-config to netplan unchanged, and cloud-init's
+# own network schema rejects wifis, so netplan is the validator. Its parse
+# errors quote the offending line, so mask the password in them.
+mkdir -p "$work/netplan/etc/netplan"
+install -m 600 "$work/network-config" "$work/netplan/etc/netplan/50-cloud-init.yaml"
+if ! err=$(netplan get --root-dir "$work/netplan" all 2>&1 >/dev/null); then
+  [[ -n $psk ]] && err=${err//"$psk"/***}
+  tail -3 <<<"$err" >&2
+  die "network-config fails netplan's parser"
+fi
+unset psk err
+
+# Decompress and patch the boot partition in place, without mounting.
+out=${out:-$REPO/target/pi-image/$host.img}
+mkdir -p "$(dirname "$out")"
+echo "writing $out"
+(umask 077; xz -dc -T0 "$src" >"$out.part")
+start=$(sfdisk -J "$out.part" | jq -e '.partitiontable.partitions[0].start')
+boot="$out.part@@$((start * 512))"
+mtype -i "$boot" ::/config.txt >"$work/config.txt"
+cat "$HERE/boot/config.txt.append" >>"$work/config.txt"
+: >"$work/ssh"
+for f in user-data network-config config.txt ssh; do
+  mcopy -o -i "$boot" "$work/$f" "::/$f"
+done
+mv "$out.part" "$out"
+
+cat <<EOF
+built $out
+  hostname   $host
+  ssh key    $(cut -d' ' -f3- <<<"$pubkey") ($key)
+  wifi       $( ((no_wifi)) && echo none || echo "$ssid ($country)")
+  release    $RASPIOS_FILE
+next: sudo $HERE/bin/flash-sd $out
+EOF

@@ -2,7 +2,18 @@
 
 {
   # https://devenv.sh/packages/
-  packages = [ pkgs.git pkgs.curl pkgs.jq pkgs.pkg-config pkgs.alsa-lib ];
+  packages = [
+    pkgs.git
+    pkgs.curl
+    pkgs.jq
+    pkgs.pkg-config
+    pkgs.alsa-lib
+    # provisioning/pi: patch and validate Raspberry Pi OS images
+    pkgs.mtools
+    pkgs.yq-go
+    pkgs.cloud-init
+    pkgs.netplan
+  ];
 
   # https://devenv.sh/languages/rust/
   languages.rust = {

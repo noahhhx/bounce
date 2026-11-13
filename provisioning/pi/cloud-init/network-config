@@ -1,0 +1,18 @@
+# Netplan v2, applied by cloud-init on first boot. build-image sets the
+# Wi-Fi access point and regulatory domain, or removes wifis with --no-wifi.
+network:
+  version: 2
+
+  ethernets:
+    # The g_ether link to the dev host, which takes 10.12.0.1.
+    usb0:
+      addresses: [10.12.0.2/24]
+      link-local: [ipv6]
+      optional: true
+
+  wifis:
+    wlan0:
+      dhcp4: true
+      optional: true
+      regulatory-domain: GB
+      access-points: {}

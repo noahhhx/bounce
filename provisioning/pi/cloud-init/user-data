@@ -1,0 +1,29 @@
+#cloud-config
+# First-boot setup for a bounce lab Pi. build-image fills in hostname and
+# ssh_authorized_keys and appends write_files from ../rootfs/. Values here
+# are placeholders that build-image always overwrites.
+hostname: bounce-pi1
+manage_etc_hosts: true
+timezone: Europe/London
+
+users:
+  - name: noah
+    gecos: Noah
+    shell: /bin/bash
+    groups: [sudo, audio, video, plugdev, dialout]
+    # The lab tools run admin commands over SSH without a prompt.
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys: []
+
+ssh_pwauth: false
+disable_root: true
+
+write_files: []
+
+runcmd:
+  - [systemctl, enable, --now, ssh]
+  - [udevadm, control, --reload]
+  # Loads g_ether now that NetworkManager is running (see the unit's comment).
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, bounce-usb-gadget.service]

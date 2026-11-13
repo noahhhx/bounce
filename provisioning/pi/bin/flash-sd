@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Write a Pi image to an SD card in a USB reader. The only lab step that
+# needs root. It refuses any disk that is not a small removable USB disk.
+set -euo pipefail
+
+die() { echo "flash-sd: $*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+usage: sudo flash-sd IMAGE [--device /dev/sdX] [--yes] [--keep]
+       flash-sd IMAGE --dry-run [--device /dev/sdX]
+
+  --device DEV   the card to write. Without it, flash-sd picks the only
+                 removable USB disk and fails if there are none or several.
+  --yes          don't ask for confirmation
+  --keep         keep IMAGE afterwards (it holds the Wi-Fi password, so
+                 by default it is deleted after a successful write)
+  --dry-run      run every safety check and name the card, but write
+                 nothing. Works without root.
+EOF
+}
+
+img='' dev='' yes=0 keep=0 dry=0
+while (($#)); do
+  case $1 in
+    --device) dev=$2; shift 2 ;;
+    --yes) yes=1; shift ;;
+    --keep) keep=1; shift ;;
+    --dry-run) dry=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage >&2; die "unknown argument: $1" ;;
+    *) [[ -z $img ]] || die "one image at a time"; img=$1; shift ;;
+  esac
+done
+[[ -n $img ]] || { usage >&2; exit 1; }
+[[ -f $img ]] || die "no image at $img"
+((dry || EUID == 0)) || die "needs root to write a block device: sudo $0 $img"
+
+max=$((256 * 1024 ** 3))
+# A disk qualifies only if it is removable, on USB, small, and mounts nothing
+# the running system needs.
+qualifies() {
+  local d=$1 rm tran size mp
+  [[ -b $d && $(lsblk -dno TYPE "$d") == disk ]] || { echo "$d is not a whole disk"; return 1; }
+  rm=$(lsblk -dno RM "$d" | tr -d ' ')
+  tran=$(lsblk -dno TRAN "$d" | tr -d ' ')
+  size=$(lsblk -dbno SIZE "$d")
+  [[ $rm == 1 ]] || { echo "$d is not removable"; return 1; }
+  [[ $tran == usb ]] || { echo "$d is not on USB (transport: ${tran:-none})"; return 1; }
+  ((size > 0 && size <= max)) || { echo "$d is $((size / 1024 ** 3)) GiB, over the 256 GiB limit"; return 1; }
+  while read -r mp; do
+    case $mp in
+      ""|/run/media/*|/media/*|/mnt/*) ;;
+      *) echo "$d has a partition mounted at $mp"; return 1 ;;
+    esac
+  done < <(lsblk -lno MOUNTPOINTS "$d" | tr ' ' '\n')
+}
+
+if [[ -z $dev ]]; then
+  mapfile -t found < <(lsblk -dnpo NAME | while read -r d; do qualifies "$d" >/dev/null && echo "$d"; done)
+  ((${#found[@]} == 1)) || {
+    lsblk -dpo NAME,TRAN,RM,SIZE,MODEL,SERIAL >&2
+    die "found ${#found[@]} candidate cards (${found[*]:-none}). Pass --device."
+  }
+  dev=${found[0]}
+fi
+dev=$(readlink -f "$dev")
+why=$(qualifies "$dev") || die "refusing $dev: $why"
+
+imgsize=$(stat -c %s "$img")
+((imgsize <= $(lsblk -dbno SIZE "$dev"))) || die "$img is larger than $dev"
+
+lsblk -po NAME,SIZE,FSTYPE,LABEL,MODEL,SERIAL "$dev"
+if ((dry)); then
+  echo "dry run: would erase $dev and write $img. Nothing was written."
+  exit 0
+fi
+if ((!yes)); then
+  read -rp "Erase $dev and write $(basename "$img")? Type yes: " answer
+  [[ $answer == yes ]] || die "aborted"
+fi
+
+for p in $(lsblk -lnpo NAME "$dev" | tail -n +2); do
+  umount "$p" 2>/dev/null || true
+done
+dd if="$img" of="$dev" bs=4M conv=fsync oflag=direct status=progress
+sync
+blockdev --flushbufs "$dev"
+
+# Read back and compare, so a bad card or reader fails here, not at boot.
+echo "verifying"
+cmp -n "$imgsize" "$img" "$dev" || die "read-back of $dev does not match $img"
+echo "verified $dev"
+
+if ((!keep)); then
+  rm -f "$img"
+  echo "deleted $img (it held the Wi-Fi password)"
+fi
+echo "done. Move the card to the Pi, then plug the Pi's USB data port into this machine."

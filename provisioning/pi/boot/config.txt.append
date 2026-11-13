@@ -1,0 +1,6 @@
+
+# bounce: USB device (gadget) mode on the Zero 2 W data port, and the UART
+# for a serial console. bounce-usb-gadget.service loads g_ether later.
+[all]
+dtoverlay=dwc2,dr_mode=peripheral
+enable_uart=1

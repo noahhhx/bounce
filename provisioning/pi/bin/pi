@@ -14,6 +14,8 @@ HOST_USB_IP=10.12.0.1
 HOST_MAC=02:b0:00:00:00:01
 HOST_PROFILE=pi-usb-link
 STATE=${XDG_CACHE_HOME:-$HOME/.cache}/bounce/pi
+CLIENT_TARGET=aarch64-unknown-linux-gnu
+CLIENT_DEST=/usr/local/bin/bounce-client
 ROOTFS_FILES=(
   /etc/udev/rules.d/86-bounce-usb-gadget-managed.rules
   /etc/modprobe.d/bounce-g_ether.conf
@@ -30,12 +32,13 @@ usage: pi <command> [args]
   wait-link [SECS]        wait for ping and SSH over USB (default 120 s)
   doctor                  check the host side, the link and the Pi; exit 1 on failure
   apply                   install this repo's rootfs/ files on a running Pi
+  deploy [BINARY]         build bounce-client for aarch64 (or take BINARY) and install it at /usr/local/bin
   recover-link            reload the Pi's gadget over Wi-Fi to unwedge the USB link
   reboot-test [N]         reboot N times (default 3) and prove the link comes back
   wifi-ip                 print the Pi's last known Wi-Fi address
   forget                  drop the Pi's saved host keys (after a re-flash)
 
-Evidence from doctor and reboot-test goes to target/pi-lab/<timestamp>/.
+Evidence from doctor, deploy and reboot-test goes to target/pi-lab/<timestamp>/.
 EOF
 }
 
@@ -210,6 +213,45 @@ cmd_apply() {
   echo "installed. They take full effect after a reboot ('pi reboot-test 1' reboots and checks)."
 }
 
+cmd_deploy() {
+  local bin=${1:-$REPO/target/$CLIENT_TARGET/release/bounce-client} ev want have target=usb run=on_usb
+  ev=$(evidence_dir deploy)
+  if (($# == 0)); then
+    local build=()
+    command -v aarch64-cc >/dev/null || build=(devenv shell --)
+    (cd "$REPO" && "${build[@]}" cargo build --release -p bounce-client --target "$CLIENT_TARGET") 2>&1 | tee "$ev/build.txt"
+    ((PIPESTATUS[0] == 0)) || die "cargo build failed ($ev/build.txt)"
+  fi
+  [[ -f $bin ]] || die "no binary at $bin"
+  readelf -hl "$bin" >"$ev/local-elf.txt"
+  grep -q 'Machine:.*AArch64' "$ev/local-elf.txt" || die "$bin is not an aarch64 binary"
+  grep -q 'interpreter: /lib/ld-linux-aarch64.so.1\]' "$ev/local-elf.txt" \
+    || die "$bin does not use /lib/ld-linux-aarch64.so.1 (see $ev/local-elf.txt)"
+
+  usb_up || { target=wifi; run=on_wifi; }
+  want=$(sha256sum "$bin" | cut -d' ' -f1)
+  have=$($run "sha256sum $CLIENT_DEST 2>/dev/null | cut -d' ' -f1" || true)
+  if [[ $have == "$want" ]]; then
+    echo "$CLIENT_DEST is already current over $target ($want)" | tee "$ev/deploy.txt"
+  else
+    $run '
+      set -e
+      tmp=$(mktemp); trap "rm -f $tmp" EXIT
+      cat >"$tmp"
+      sudo install -m 0755 -o root -g root "$tmp" '"$CLIENT_DEST"'.new
+      sudo mv -f '"$CLIENT_DEST"'.new '"$CLIENT_DEST"'
+    ' <"$bin"
+    echo "installed $CLIENT_DEST over $target ($want)" | tee "$ev/deploy.txt"
+  fi
+
+  $run "sha256sum $CLIENT_DEST; file -L $CLIENT_DEST; ldd $CLIENT_DEST; $CLIENT_DEST --help 2>&1; true" >"$ev/pi-binary.txt"
+  cat "$ev/pi-binary.txt"
+  grep -q "^$want " "$ev/pi-binary.txt" || die "the Pi's binary does not match the one deployed"
+  ! grep -q 'not found' "$ev/pi-binary.txt" || die "the Pi lacks a library the client needs"
+  grep -q '^bounce-client: ' "$ev/pi-binary.txt" || die "the client did not start on the Pi"
+  echo "deploy: ok ($ev)"
+}
+
 cmd_recover_link() {
   echo "reloading g_ether over Wi-Fi ($(wifi_ip || echo unknown))"
   on_wifi 'sudo systemctl stop bounce-usb-gadget.service; sudo modprobe -r g_ether 2>/dev/null; sleep 2; sudo systemctl start bounce-usb-gadget.service' \
@@ -260,6 +302,7 @@ case $cmd in
   wait-link) wait_link "${1:-120}" && echo "USB link up" || die "no USB link within ${1:-120} s" ;;
   doctor) cmd_doctor ;;
   apply) cmd_apply ;;
+  deploy) cmd_deploy "$@" ;;
   recover-link) cmd_recover_link ;;
   reboot-test) cmd_reboot_test "$@" ;;
   wifi-ip) wifi_ip || die "unknown; run 'pi doctor' while USB works" ;;

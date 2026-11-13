@@ -20,6 +20,8 @@ ROOTFS_FILES=(
   /etc/udev/rules.d/86-bounce-usb-gadget-managed.rules
   /etc/modprobe.d/bounce-g_ether.conf
   /etc/systemd/system/bounce-usb-gadget.service
+  /etc/sysusers.d/bounce.conf
+  /etc/systemd/system/bounce-client.service
 )
 
 die() { echo "pi: $*" >&2; exit 1; }
@@ -142,6 +144,8 @@ cmd_doctor() {
     echo "uptime=$(uptime -p)"
     echo "cloud_init=$(cloud-init status 2>/dev/null | sed -n "s/^status: //p")"
     echo "gadget_unit=$(systemctl is-enabled bounce-usb-gadget.service 2>/dev/null)/$(systemctl is-active bounce-usb-gadget.service 2>/dev/null)"
+    echo "client_unit=$(systemctl is-active bounce-client.service 2>/dev/null)"
+    echo "client_binary=$(test -x '"$CLIENT_DEST"' && echo yes || echo no)"
     echo "usb0=$(nmcli -t -f DEVICE,STATE device | sed -n "s/^usb0://p") $(ip -br -4 addr show usb0 2>/dev/null | awk "{print \$3}")"
     echo "cmdline_gadget=$(grep -o "modules-load=[^ ]*g_ether[^ ]*" /boot/firmware/cmdline.txt || echo none)"
     echo "throttled=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)"
@@ -168,6 +172,11 @@ cmd_doctor() {
       || report FAIL gadget-unit "bounce-usb-gadget.service is $(get gadget_unit); run 'pi apply'"
     [[ $(get cmdline_gadget) == none ]] && report ok cmdline "g_ether not loaded from cmdline.txt" \
       || report FAIL cmdline "cmdline.txt loads the gadget early ($(get cmdline_gadget)); run 'pi apply'"
+    case $(get client_unit)/$(get client_binary) in
+      active/*) report ok client-unit "bounce-client.service active" ;;
+      */no) report info client-unit "bounce-client.service is $(get client_unit): no binary deployed; run 'pi deploy'" ;;
+      *) report FAIL client-unit "bounce-client.service is $(get client_unit); see 'journalctl -u bounce-client'" ;;
+    esac
     [[ $(get usb0) == "connected 10.12.0.2/24" ]] && report ok pi-usb0 "$(get usb0)" || report FAIL pi-usb0 "usb0: $(get usb0)"
     local f want have
     for f in "${ROOTFS_FILES[@]}"; do
@@ -207,8 +216,10 @@ cmd_apply() {
     rm -rf "$tmp"
     sudo sed -i "s/ modules-load=dwc2,g_ether//; s/ g_ether\.[a-z_]*=[^ ]*//g" /boot/firmware/cmdline.txt
     sudo udevadm control --reload
+    sudo systemd-sysusers
     sudo systemctl daemon-reload
     sudo systemctl enable bounce-usb-gadget.service
+    sudo systemctl enable --now bounce-client.service
   '
   echo "installed. They take full effect after a reboot ('pi reboot-test 1' reboots and checks)."
 }
@@ -244,6 +255,10 @@ cmd_deploy() {
     echo "installed $CLIENT_DEST over $target ($want)" | tee "$ev/deploy.txt"
   fi
 
+  $run 'sudo systemctl enable --now bounce-client.service >/dev/null 2>&1 || true'
+  if [[ $have != "$want" ]]; then
+    $run 'sudo systemctl restart bounce-client.service' || die "could not restart bounce-client.service"
+  fi
   $run "sha256sum $CLIENT_DEST; file -L $CLIENT_DEST; ldd $CLIENT_DEST; $CLIENT_DEST --help 2>&1; true" >"$ev/pi-binary.txt"
   cat "$ev/pi-binary.txt"
   grep -q "^$want " "$ev/pi-binary.txt" || die "the Pi's binary does not match the one deployed"

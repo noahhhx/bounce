@@ -1,0 +1,17 @@
+[Unit]
+Description=bounce client: plays the server's audio stream
+Wants=network-online.target
+After=network-online.target sound.target
+ConditionPathExists=/usr/local/bin/bounce-client
+
+[Service]
+User=bounce
+Group=bounce
+SupplementaryGroups=audio
+StateDirectory=bounce
+ExecStart=/usr/local/bin/bounce-client
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

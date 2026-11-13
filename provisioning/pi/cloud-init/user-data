@@ -25,5 +25,7 @@ runcmd:
   - [systemctl, enable, --now, ssh]
   - [udevadm, control, --reload]
   # Loads g_ether now that NetworkManager is running (see the unit's comment).
+  - [systemd-sysusers]
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, bounce-usb-gadget.service]
+  - [systemctl, enable, --now, bounce-client.service]

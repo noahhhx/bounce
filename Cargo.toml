@@ -1,5 +1,5 @@
 [workspace]
-members = ["server", "client", "web", "common"]
+members = ["server", "client", "client-core", "web", "common"]
 resolver = "2"
 
 [workspace.package]

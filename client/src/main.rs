@@ -2,16 +2,15 @@ use std::io::Read;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use bounce_client::clock;
-use bounce_client::config::{Config, OutputBackend};
-use bounce_client::link::{Backoff, Link};
 #[cfg(target_os = "linux")]
-use bounce_client::player::AlsaOutput;
-use bounce_client::player::{Output, WavOutput};
-use bounce_client::telemetry::{ForwardLayer, LogBuffer, LOG_CAPACITY};
-use bounce_client::transport::Tcp;
-use bounce_client::Device;
-use bounce_common::audio::Codec;
+use bounce_client::alsa_output::AlsaOutput;
+use bounce_client::config::{Config, OutputBackend};
+use bounce_client_core::clock;
+use bounce_client_core::link::{Backoff, Link};
+use bounce_client_core::player::{Output, WavOutput};
+use bounce_client_core::telemetry::{ForwardLayer, LogBuffer, LOG_CAPACITY};
+use bounce_client_core::transport::Tcp;
+use bounce_client_core::{Device, CODECS};
 use bounce_common::ids::{BootId, Version};
 use bounce_common::protocol::{Hello, OutputDevice, PROTOCOL_VERSION};
 use bounce_common::update::Target;
@@ -90,7 +89,7 @@ fn hello(config: &Config, boot: BootId, outputs: Vec<OutputDevice>) -> Hello {
         target: TARGET,
         hostname: hostname(),
         outputs,
-        codecs: vec![Codec::PcmS16Le],
+        codecs: CODECS.to_vec(),
     }
 }
 

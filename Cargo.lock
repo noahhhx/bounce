@@ -203,8 +203,18 @@ name = "bounce-client"
 version = "0.1.0"
 dependencies = [
  "alsa",
+ "bounce-client-core",
  "bounce-common",
  "mdns-sd",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "bounce-client-core"
+version = "0.1.0"
+dependencies = [
+ "bounce-common",
  "tracing",
  "tracing-subscriber",
 ]

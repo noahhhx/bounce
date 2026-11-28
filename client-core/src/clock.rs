@@ -92,7 +92,7 @@ impl ClockSync {
         self.shared.set(None);
     }
 
-    pub fn on_reply(&mut self, reply: TimeSyncReply, received: SinceBoot) {
+    pub fn on_reply(&mut self, reply: &TimeSyncReply, received: SinceBoot) {
         let client_sent = duration_micros(reply.client_sent.0);
         let client_received = duration_micros(received.0);
         let server_received = micros_i64(reply.server_received.0);
@@ -160,7 +160,7 @@ mod tests {
         let server_sent = server_received + 100;
         let received = sent_us + up_us + 100 + down_us;
         clock.on_reply(
-            TimeSyncReply {
+            &TimeSyncReply {
                 client_sent: SinceBoot(Duration::from_micros(sent_us)),
                 server_received: ServerInstant(server_received),
                 server_sent: ServerInstant(server_sent),

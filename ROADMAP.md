@@ -28,14 +28,21 @@ yet proven on real hardware.
 5. **Cross-compiled builds.** The Zero 2 W (aarch64) is done.
    `cargo build --release -p bounce-client --target aarch64-unknown-linux-gnu`
    works in the devenv shell, and `provisioning/pi/bin/pi deploy` installs
-   the result. It runs on a real Zero 2 W against Raspberry Pi OS Trixie.
-   Still open: the Zero W (armv6), which this setup does not cover.
-6. **systemd units** for the server and the client. The updater assumes
-   systemd runs the `current` symlink.
+   the result and restarts the service. It runs on a real Zero 2 W against
+   Raspberry Pi OS Trixie. Still open: the Zero W (armv6), which this
+   setup does not cover.
+6. **systemd units.** The client has one on the lab Pi:
+   `provisioning/pi/rootfs/etc/systemd/system/bounce-client.service` runs
+   `/usr/local/bin/bounce-client` as the `bounce` user with its defaults
+   (ALSA, mDNS discovery) and restarts it on exit. Still open: a unit for
+   the server, and pointing the client unit at the `current` symlink the
+   updater assumes, instead of a fixed path.
 7. **Pi setup guide.** `docs/setup/raspberry-pi.md` is a placeholder.
    A development lab Pi can already be provisioned and driven over USB
-   with `provisioning/pi/` (see its README), but the image does not
-   install `bounce-client` yet.
+   with `provisioning/pi/` (see its README). Its image ships the client
+   service but not the `bounce-client` binary, which only `pi deploy`
+   installs. The lab-only parts (the USB gadget, passwordless sudo) still
+   need splitting from what a speaker image needs.
 8. **Prebuilt packages.** The docs say you have to build from source.
 
 ## Control UI

@@ -4,7 +4,9 @@ site_url: https://noahhhx.github.io/bounce/
 repo_url: https://github.com/noahhhx/bounce
 repo_name: noahhhx/bounce
 edit_uri: edit/main/docs/
-exclude_docs: requirements.txt
+exclude_docs: |
+  requirements.txt
+  plan.md
 
 theme:
   name: material

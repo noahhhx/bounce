@@ -66,9 +66,12 @@ $PI deploy        # cross-builds bounce-client, installs /usr/local/bin/bounce-c
 
 It is idempotent, and it fails if the binary isn't aarch64 or the Pi can't
 load it. `bounce-client` has no `--help`, so `UnknownFlag("--help")` from
-the Pi means the binary started. To run it against a server on this host,
-tunnel the port instead of opening the host firewall: `ssh -R
-7400:10.12.0.1:7400 ... bounce-client --server 127.0.0.1:7400 ...`. Without
+the Pi means the binary started. `deploy` also enables
+`bounce-client.service` and restarts it on a new binary. The service
+finds a `bounce-server` on this host over mDNS on the USB link, because
+the host firewall trusts `piusb0`. Start the server with its default
+ports (7700, 7701). Over Wi-Fi it needs UDP 5353 and TCP 7700 open on the
+host, which the NixOS `bounce` aspect does. Stop the service before you run a client by hand. Without
 an HDMI display attached, `--output alsa` fails to open the card (`Unknown
 error 524`), as `aplay` does. Details are in the README's "Deploy
 bounce-client".
@@ -81,9 +84,20 @@ $PI reboot-test 3     # exit 0 only if every cycle passes
 
 Each cycle reboots the Pi and waits up to 240 s for a new `boot_id` over
 USB. It then moves 20 MB each way, pings 10 times and counts host TX
-timeouts. A healthy cycle comes back in about 55 s and moves 20 MB in
-about 1.1 s. Run this after any change to the Pi's boot, network or
+timeouts. If a server answers at `$BOUNCE_API` (default
+`http://127.0.0.1:7701`), it also waits for the Pi to show up `online`.
+A healthy cycle comes back in about 55 s, moves 20 MB in about 1.1 s,
+and has the client online at about 59 s. Run this after any change to the Pi's boot, network or
 `rootfs/` files.
+
+```sh
+$PI wifi-test         # exit 0 only if the client joins over Wi-Fi alone
+```
+
+It takes the Pi's USB link down, waits up to 60 s for a session with a
+non-USB server address, then restores USB. A timer on the Pi restores USB
+within 180 s if the test dies. Run it after any change to discovery or the
+host firewall.
 
 ## Provision a new or re-flashed card
 

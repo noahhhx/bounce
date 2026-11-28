@@ -21,7 +21,7 @@ Agents should follow the runbook in
 | `rootfs/` | Files installed on the Pi, as their final paths. `build-image` embeds them in `user-data`, `pi apply` installs them on a running Pi, and `pi doctor` checks the Pi against them. |
 | `bin/build-image` | Builds a ready-to-flash image as the normal user |
 | `bin/flash-sd` | Writes the image to an SD card. This is the only step that needs root. |
-| `bin/pi` | Drives a connected Pi: `ssh`, `doctor`, `apply`, `deploy`, `recover-link`, `reboot-test` |
+| `bin/pi` | Drives a connected Pi: `ssh`, `doctor`, `apply`, `deploy`, `recover-link`, `reboot-test`, `wifi-test` |
 
 The scripts need `curl`, `jq`, `yq` (yq-go), `mtools`, `cloud-init`,
 `netplan` and `xz`. The devenv shell provides all of them. Outside it, run
@@ -87,8 +87,10 @@ The image creates user `noah`:
   passphrase so agents can connect unattended. Anyone who can read your
   home directory can log in to the lab Pis.
 
-cloud-init writes the three `rootfs/` files, applies the netplan config
+cloud-init writes the `rootfs/` files, applies the netplan config
 through NetworkManager, enables SSH and starts `bounce-usb-gadget.service`.
+It also creates the `bounce` system user and enables
+`bounce-client.service` (see [The bounce service](#the-bounce-service)).
 The first boot takes 2 to 3 minutes, including a reboot to grow the root
 filesystem. Later boots bring the USB link up about 55 s after power-on.
 
@@ -141,8 +143,16 @@ nmcli connection add type ethernet con-name pi-usb-link \
 ```
 
 The host firewall still applies to traffic from the Pi. A `bounce-server`
-on the host must open its ports on this interface before a Pi client can
-connect over USB.
+on the host needs mDNS (UDP 5353) and its ports (TCP 7700 and 7701) open
+on this interface. The NixOS aspect renames the interface to `piusb0` and
+adds it to `networking.firewall.trustedInterfaces`. Elsewhere, open those
+ports on the interface yourself.
+
+Over Wi-Fi, the Pi needs UDP 5353 and TCP 7700 open on the host's LAN
+interfaces. The NixOS `bounce` aspect opens both on every interface,
+because the LAN can arrive over a USB Ethernet adapter with an unstable
+name. It leaves TCP 7701 closed, since the HTTP API controls the whole
+system and has no authentication. `pi wifi-test` checks this path.
 
 ## Provision a Pi
 
@@ -189,6 +199,7 @@ output is saved to `target/pi-lab/<timestamp>-doctor/`, and
 | `usb-ping`, `usb-ssh` | `10.12.0.2` answers, and key login works |
 | `cloud-init` | First-boot setup finished (`done`) |
 | `gadget-unit`, `cmdline` | `bounce-usb-gadget.service` is enabled and active, and `cmdline.txt` doesn't load `g_ether` |
+| `client-unit` | `bounce-client.service` is active. With no binary deployed yet, this is info, not a failure. |
 | `pi-usb0` | NetworkManager has `usb0` connected with `10.12.0.2/24` |
 | `rootfs` | Each file under `rootfs/` matches the Pi's copy byte for byte |
 | `power` | `vcgencmd get_throttled` is `0x0` (a warning otherwise) |
@@ -203,9 +214,22 @@ of these hold:
 - a new `boot_id` answers over USB within 240 s;
 - 20 MB transfers in both directions;
 - 10 pings lose nothing;
-- the host logs no TX timeouts.
+- the host logs no TX timeouts;
+- if a `bounce-server` answers at `$BOUNCE_API` (default
+  `http://127.0.0.1:7701`), the client logs `handshake accepted` this boot
+  and `/api/state` lists the Pi `online`, within 60 s of the link. With no
+  server, the test says so and skips this check.
 
-Results go to `target/pi-lab/<timestamp>-reboot-test/`.
+Results go to `target/pi-lab/<timestamp>-reboot-test/`. Each cycle also
+names the server address the client's session uses.
+
+`pi wifi-test` proves the client joins over Wi-Fi alone. It needs a
+`bounce-server` at `$BOUNCE_API`. It takes the Pi's USB profile down,
+restarts the client, and passes if the client has a session with a
+non-USB address and `/api/state` lists the Pi `online` within 60 s. It
+then brings USB back and restarts the client. A timer on the Pi brings USB
+back after 180 s even if the test dies midway. Results go to
+`target/pi-lab/<timestamp>-wifi-test/`, with the client's log.
 
 Results measured on 2026-11-13, with a Zero 2 W on the Framework 13's USB-C
 port:
@@ -226,7 +250,8 @@ provisioning/pi/bin/pi deploy path/to/bounce-client   # install a binary you bui
 anything that isn't an aarch64 binary using `/lib/ld-linux-aarch64.so.1`,
 and installs it at `/usr/local/bin/bounce-client`. It copies to a temporary
 file, then renames it into place, so a running client is never half
-replaced. A Pi that already has the same SHA-256 is left alone. It then
+replaced. A Pi that already has the same SHA-256 is left alone. It enables
+`bounce-client.service`, and restarts it when the binary changed. It then
 runs `sha256sum`, `file`, `ldd` and `bounce-client --help` on the Pi and
 fails if a library is missing. Evidence goes to
 `target/pi-lab/<timestamp>-deploy/`.
@@ -251,10 +276,36 @@ The build is a dynamically linked glibc binary:
 `bounce-client: UnknownFlag("--help")` is what a healthy start looks like.
 A broken build prints a loader error such as `GLIBC_2.43 not found`.
 
-A client on the Pi can't reach a server on this host over USB until the
-host firewall opens the server's port on the Pi link. For a quick test,
-tunnel instead: add `-R 7400:10.12.0.1:7400` to an `ssh` and start the
-client with `--server 127.0.0.1:7400`.
+### The bounce service
+
+`rootfs/etc/systemd/system/bounce-client.service` runs
+`/usr/local/bin/bounce-client` at boot with no flags:
+
+- It runs as the `bounce` system user (from `rootfs/etc/sysusers.d/bounce.conf`)
+  with the `audio` group, and keeps its state in `/var/lib/bounce`.
+- It plays through ALSA and finds the server over mDNS, the client's
+  defaults.
+- It waits for `network-online.target` and restarts 2 s after any exit.
+- `ConditionPathExists` skips it until `pi deploy` has installed the
+  binary, so a fresh image boots cleanly without one.
+
+Follow it with `pi ssh journalctl -u bounce-client -f`.
+
+To join a server on this host, run it with its defaults (it listens on
+`0.0.0.0:7700` and advertises over mDNS):
+
+```sh
+cargo run -p bounce-server -- --data-dir target/pi-lab/server --source test-tone
+```
+
+The service discovers it over the USB link and connects to
+`10.12.0.1:7700`. The client takes the lowest IPv4 address the server
+advertises, which is the USB one on this host. It was online about 59 s
+after each reboot (2026-11-15). If the link drops, the client keeps
+retrying discovery and rejoins once the link is back.
+
+To run a client by hand with other flags, stop the service first with
+`sudo systemctl stop bounce-client`.
 
 ## Fix things
 
@@ -273,8 +324,13 @@ client with `--server 127.0.0.1:7400`.
   subnet and host profile.
 - **Audio is HDMI only.** The Zero 2 W has no analog output, so a speaker
   needs an I²S DAC HAT or a USB DAC.
-- **No bounce service yet.** `pi deploy` installs `bounce-client`, but the
-  image does not, and nothing starts it at boot.
+- **The image has no `bounce-client` binary.** The image ships the
+  service, but the binary arrives only with `pi deploy`.
+- **Wi-Fi needs the host firewall open.** A host that drops UDP 5353 on
+  its LAN interfaces drops the Pi's mDNS queries. The client then logs
+  `no _bounce._tcp.local. answered within 5s` until USB returns, and
+  `pi wifi-test` fails. Multicast does cross the home Wi-Fi: the Pi
+  receives the host's own announcements (2026-11-28).
 - **No sound without a sink.** With no HDMI display attached, opening the
   ALSA device fails with `Unknown error 524`, for `aplay` as well.
 - **Fixed defaults.** The user is always `noah` and the timezone

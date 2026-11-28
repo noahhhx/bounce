@@ -13,9 +13,12 @@ PI_USB_IP=10.12.0.2
 HOST_USB_IP=10.12.0.1
 HOST_MAC=02:b0:00:00:00:01
 HOST_PROFILE=pi-usb-link
+PI_USB_PROFILE=netplan-usbgadget
 STATE=${XDG_CACHE_HOME:-$HOME/.cache}/bounce/pi
 CLIENT_TARGET=aarch64-unknown-linux-gnu
 CLIENT_DEST=/usr/local/bin/bounce-client
+# A bounce-server on this host. reboot-test checks the Pi rejoins it.
+BOUNCE_API=${BOUNCE_API:-http://127.0.0.1:7701}
 ROOTFS_FILES=(
   /etc/udev/rules.d/86-bounce-usb-gadget-managed.rules
   /etc/modprobe.d/bounce-g_ether.conf
@@ -36,11 +39,12 @@ usage: pi <command> [args]
   apply                   install this repo's rootfs/ files on a running Pi
   deploy [BINARY]         build bounce-client for aarch64 (or take BINARY) and install it at /usr/local/bin
   recover-link            reload the Pi's gadget over Wi-Fi to unwedge the USB link
-  reboot-test [N]         reboot N times (default 3) and prove the link comes back
+  reboot-test [N]         reboot N times (default 3) and prove the link and the client come back
+  wifi-test               take the Pi's USB link down and prove the client joins over Wi-Fi
   wifi-ip                 print the Pi's last known Wi-Fi address
   forget                  drop the Pi's saved host keys (after a re-flash)
 
-Evidence from doctor, deploy and reboot-test goes to target/pi-lab/<timestamp>/.
+Evidence from doctor, deploy, reboot-test and wifi-test goes to target/pi-lab/<timestamp>/.
 EOF
 }
 
@@ -99,6 +103,13 @@ wait_link() {
 }
 
 usb_boot_id() { RSSH_TIMEOUT=10 on_usb cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+
+# The client has a session this boot, and the server lists host $1 online.
+client_online() {
+  RSSH_TIMEOUT=10 on_usb 'sudo journalctl -b -u bounce-client -q --no-pager | grep -q "handshake accepted"' 2>/dev/null \
+    && curl -sf --max-time 3 "$BOUNCE_API/api/state" \
+      | jq -e --arg h "$1" 'any(.clients[]; .hostname == $h and .online)' >/dev/null
+}
 
 cmd_doctor() {
   local ev fails=0 iface out line
@@ -276,9 +287,16 @@ cmd_recover_link() {
 }
 
 cmd_reboot_test() {
-  local n=${1:-3} ev i before after t0 up dt fails=0 iface hits loss up_s down_s
+  local n=${1:-3} ev i before after t0 up dt fails=0 iface hits loss up_s down_s host client
   ev=$(evidence_dir reboot-test)
   usb_up || die "the USB link is down before the test; run 'pi doctor'"
+  host=$(RSSH_TIMEOUT=10 on_usb hostname)
+  if curl -sf --max-time 3 "$BOUNCE_API/api/state" >/dev/null; then
+    client_online "$host" || die "$host is not online at $BOUNCE_API before the test; see 'journalctl -u bounce-client'"
+  else
+    host=
+    echo "no bounce-server at $BOUNCE_API: not checking the client" | tee -a "$ev/reboot-test.txt"
+  fi
   for ((i = 1; i <= n; i++)); do
     before=$(usb_boot_id) || die "could not read boot_id"
     t0=$SECONDS
@@ -300,14 +318,67 @@ cmd_reboot_test() {
     down_s=$({ TIMEFORMAT=%R; time RSSH_TIMEOUT=60 on_usb 'head -c 20M /dev/zero' >/dev/null; } 2>&1) || down_s=FAIL
     loss=$(ping -c10 -i0.3 -W2 "$PI_USB_IP" | grep -oE '[0-9.]+% packet loss' || echo "100% packet loss")
     hits=$(watchdog_hits "$iface")
+    client=
+    if [[ -n $host ]]; then
+      client=FAIL
+      while ((SECONDS - t0 < dt + 60)); do
+        client_online "$host" && { client="$((SECONDS - t0))s via $(session_server on_usb)"; break; }
+        sleep 2
+      done
+    fi
     line="cycle $i: back in ${dt}s, 20 MB up ${up_s}s / down ${down_s}s, $loss, $hits TX timeouts"
-    if [[ $up_s == FAIL || $down_s == FAIL || $loss != "0% packet loss" || $hits != 0 ]]; then
+    case $client in
+      "") ;;
+      FAIL) line="$line, client not online within 60 s" ;;
+      *) line="$line, client online at $client" ;;
+    esac
+    if [[ $up_s == FAIL || $down_s == FAIL || $loss != "0% packet loss" || $hits != 0 || $client == FAIL ]]; then
       line="$line  FAIL"; fails=$((fails + 1))
     fi
     echo "$line" | tee -a "$ev/reboot-test.txt"
   done
   ((fails == 0)) && echo "reboot-test: passed $n of $n ($ev)" | tee -a "$ev/reboot-test.txt" \
     || { echo "reboot-test: $fails failure(s) ($ev)" | tee -a "$ev/reboot-test.txt"; return 1; }
+}
+
+# The server the client's current run discovered, once it has a session.
+session_server() {
+  "$@" 'sudo journalctl -q -o cat --no-pager _SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value bounce-client)' 2>/dev/null \
+    | awk '/discovered server/ {for (i = 1; i <= NF; i++) if ($i ~ /^server=/) s = substr($i, 8)} /handshake accepted/ && s {print s; exit}'
+}
+
+cmd_wifi_test() {
+  local ev host t0 server='' online='' result
+  ev=$(evidence_dir wifi-test)
+  usb_up || die "the USB link is down before the test; run 'pi doctor'"
+  curl -sf --max-time 3 "$BOUNCE_API/api/state" >/dev/null || die "no bounce-server at $BOUNCE_API"
+  host=$(RSSH_TIMEOUT=10 on_usb hostname)
+  # The timer brings USB back even if this script dies while the link is down.
+  on_usb "sudo systemctl stop bounce-wifi-test-restore.timer 2>/dev/null
+    sudo systemd-run --quiet --collect --unit=bounce-wifi-test-restore --on-active=180 nmcli connection up $PI_USB_PROFILE" \
+    || die "could not arm the USB restore timer"
+  on_wifi "sudo nmcli connection down $PI_USB_PROFILE >/dev/null && sudo systemctl restart bounce-client" \
+    || die "could not take USB down over Wi-Fi; the timer restores it within 180 s"
+  t0=$SECONDS
+  while ((SECONDS - t0 < 60)); do
+    server=$(session_server on_wifi)
+    if [[ -n $server ]] && curl -sf --max-time 3 "$BOUNCE_API/api/state" \
+      | jq -e --arg h "$host" 'any(.clients[]; .hostname == $h and .online)' >/dev/null; then
+      online=$((SECONDS - t0)); break
+    fi
+    sleep 2
+  done
+  RSSH_TIMEOUT=60 on_wifi 'sudo journalctl -q -o cat --no-pager -u bounce-client --since "-2min"' >"$ev/client.log" 2>&1 || true
+  on_wifi "sudo nmcli connection up $PI_USB_PROFILE >/dev/null; sudo systemctl stop bounce-wifi-test-restore.timer; sudo systemctl restart bounce-client" \
+    || echo "pi: could not restore USB over Wi-Fi; the timer restores it within 180 s" >&2
+  wait_link 180 || die "the USB link did not come back within 180 s"
+  if [[ -n $online && $server != "$HOST_USB_IP:"* ]]; then
+    result="wifi-test: $host joined over Wi-Fi via $server in ${online}s"
+  else
+    result="wifi-test: FAIL, $host not online over Wi-Fi within 60 s${server:+ (server $server)}; see $ev/client.log"
+  fi
+  echo "$result ($ev)" | tee "$ev/wifi-test.txt"
+  [[ $result != *FAIL* ]]
 }
 
 cmd=${1:-}; shift || true
@@ -320,6 +391,7 @@ case $cmd in
   deploy) cmd_deploy "$@" ;;
   recover-link) cmd_recover_link ;;
   reboot-test) cmd_reboot_test "$@" ;;
+  wifi-test) cmd_wifi_test ;;
   wifi-ip) wifi_ip || die "unknown; run 'pi doctor' while USB works" ;;
   forget)
     for h in "$PI_USB_IP" $(wifi_ip || true); do ssh-keygen -R "$h" -f "$STATE/known_hosts" >/dev/null 2>&1 || true; done

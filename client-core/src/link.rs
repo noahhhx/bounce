@@ -30,6 +30,10 @@ enum LinkState<T> {
 }
 
 #[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "the fields are read through Debug when the backoff is logged"
+)]
 enum Disconnect {
     Resolve(io::Error),
     Connect(io::Error),
@@ -147,7 +151,7 @@ impl<C: Connector, R: Resolver> Link<C, R> {
                     self.device.on_connect();
                     let now = clock::now();
                     let replies = self.device.on_message(ServerMessage::Desired(desired), now);
-                    send_all(&mut conn, replies)?;
+                    send_all(&mut conn, &replies)?;
                     Ok(LinkState::Connected {
                         conn,
                         next_tick: now,
@@ -167,7 +171,7 @@ impl<C: Connector, R: Resolver> Link<C, R> {
             } => {
                 let now = clock::now();
                 if now >= next_tick {
-                    send_all(&mut conn, self.device.tick(now))?;
+                    send_all(&mut conn, &self.device.tick(now))?;
                     next_tick = SinceBoot(now.0 + TICK);
                 }
                 let received = conn.recv(next_tick.0.saturating_sub(now.0))?;
@@ -178,7 +182,7 @@ impl<C: Connector, R: Resolver> Link<C, R> {
                     }
                     Some(message) => {
                         last_heard = now;
-                        send_all(&mut conn, self.device.on_message(message, now))?;
+                        send_all(&mut conn, &self.device.on_message(message, now))?;
                     }
                     None if now.0.saturating_sub(last_heard.0) > self.server_silence => {
                         return Err(Disconnect::ServerSilent);
@@ -199,7 +203,7 @@ impl<C: Connector, R: Resolver> Link<C, R> {
     }
 }
 
-fn send_all(conn: &mut impl Connection, messages: Vec<ClientMessage>) -> Result<(), WireError> {
+fn send_all(conn: &mut impl Connection, messages: &[ClientMessage]) -> Result<(), WireError> {
     messages.iter().try_for_each(|message| conn.send(message))
 }
 
@@ -218,7 +222,6 @@ mod tests {
     use bounce_common::wire;
 
     use super::*;
-    use crate::config::Server;
     use crate::tests::{desired, logs};
     use crate::transport::Tcp;
 
@@ -258,9 +261,9 @@ mod tests {
         });
     }
 
-    fn start(configure: impl FnOnce(&mut Link<Tcp, Server>) + Send + 'static) -> TcpListener {
+    fn start(configure: impl FnOnce(&mut Link<Tcp, SocketAddr>) + Send + 'static) -> TcpListener {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        run(Server::Fixed(listener.local_addr().unwrap()), configure);
+        run(listener.local_addr().unwrap(), configure);
         listener
     }
 

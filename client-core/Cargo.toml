@@ -1,0 +1,13 @@
+[package]
+name = "bounce-client-core"
+version.workspace = true
+edition = "2021"
+description = "The speaker client's platform-independent core: device state, clock sync, link, player"
+
+[dependencies]
+bounce-common = { path = "../common" }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+# ESP32 chips have no 64-bit atomics. The ESP shell turns on the
+# critical-section fallback; elsewhere these are the native atomics.
+portable-atomic = "1"

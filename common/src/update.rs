@@ -22,6 +22,8 @@ pub enum Target {
     ArmV7,
     Aarch64,
     X86_64,
+    /// ESP32-S3 running the ESP-IDF shell, `client-esp`.
+    Esp32S3,
 }
 
 /// Client-side progress toward the release in its desired state.

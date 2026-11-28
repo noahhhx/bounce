@@ -1,0 +1,27 @@
+[package]
+name = "bounce-client-esp"
+version = "0.1.0"
+edition = "2021"
+description = "The speaker client's ESP-IDF shell: Wi-Fi, I2S output, MAC client ID"
+
+[[bin]]
+name = "bounce-client-esp"
+harness = false
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+bounce-client-core = { path = "../client-core" }
+bounce-common = { path = "../common" }
+esp-idf-svc = { version = "=0.54.2", features = ["critical-section"] }
+portable-atomic = { version = "1", features = ["critical-section"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+
+[build-dependencies]
+embuild = "=0.33.7"

@@ -9,8 +9,8 @@ use bounce_common::ids::StreamId;
 use bounce_common::protocol::OutputDevice;
 use bounce_common::time::SinceBoot;
 
-use super::sink::{Clock, Frames, OpenError, Output, Sink, SinkError, WRITE_AHEAD};
-use crate::clock;
+use bounce_client_core::clock;
+use bounce_client_core::player::{Clock, Frames, OpenError, Output, Sink, SinkError, WRITE_AHEAD};
 
 /// Opens any ALSA playback PCM by name, such as `default` or
 /// `hw:CARD=sndrpihifiberry`.

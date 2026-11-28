@@ -1,6 +1,3 @@
-//! The log buffer the server drains, so a device nobody can SSH into
-//! comfortably still reports what it did.
-
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

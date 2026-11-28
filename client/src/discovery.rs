@@ -1,5 +1,3 @@
-//! Finds the server over mDNS for [`Server::Discover`].
-
 use std::collections::BTreeSet;
 use std::io;
 use std::net::{SocketAddr, SocketAddrV6};

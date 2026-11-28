@@ -41,7 +41,6 @@ pub trait Connection {
     fn send(&mut self, message: &ClientMessage) -> Result<(), WireError>;
 }
 
-/// A server at a known address. Each platform shell adds its own discovery.
 impl Resolver for SocketAddr {
     fn resolve(&self) -> io::Result<SocketAddr> {
         Ok(*self)
@@ -56,6 +55,8 @@ pub struct TcpConnection {
     stream: TcpStream,
     read_buf: Vec<u8>,
 }
+
+const READ_CHUNK: usize = 16 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -99,7 +100,6 @@ impl TcpConnection {
 impl Connection for TcpConnection {
     fn recv(&mut self, timeout: Duration) -> Result<Option<ServerMessage>, WireError> {
         let deadline = Instant::now() + timeout;
-        let mut chunk = [0; 16 * 1024];
         loop {
             if let Some(message) = self.take_frame()? {
                 return Ok(Some(message));
@@ -111,9 +111,14 @@ impl Connection for TcpConnection {
             self.stream
                 .set_read_timeout(Some(remaining))
                 .map_err(WireError::Io)?;
-            match self.stream.read(&mut chunk) {
+            let start = self.read_buf.len();
+            self.read_buf.resize(start + READ_CHUNK, 0);
+            let read = self.stream.read(&mut self.read_buf[start..]);
+            self.read_buf
+                .truncate(start + read.as_ref().map_or(0, |n| *n));
+            match read {
                 Ok(0) => return Err(WireError::Closed),
-                Ok(n) => self.read_buf.extend_from_slice(&chunk[..n]),
+                Ok(_) => {}
                 Err(e)
                     if matches!(
                         e.kind(),

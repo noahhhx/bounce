@@ -1,6 +1,3 @@
-//! Everything else the server needs to debug a device nobody can SSH
-//! into comfortably: the Pi's vitals and the previous boot's crash.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 

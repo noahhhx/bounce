@@ -43,8 +43,7 @@ pub struct Device {
     logs: Arc<Mutex<LogBuffer>>,
 }
 
-/// The first message on every connection. The shell knows the platform
-/// facts; the core knows the protocol, its own version and what it decodes.
+/// The first message on every connection.
 #[must_use]
 pub fn hello(
     client: ClientId,

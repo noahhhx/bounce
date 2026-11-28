@@ -1,7 +1,3 @@
-//! The Linux shell around [`bounce_client_core`]. It supplies what the
-//! core leaves to the platform: ALSA output, mDNS discovery, the client ID
-//! from `/etc/machine-id`, `/proc` metrics, and the systemd updater.
-
 #![expect(
     unused_variables,
     dead_code,

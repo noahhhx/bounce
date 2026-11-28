@@ -1,8 +1,6 @@
 //! The audio thread: hold chunks until their deadline, then write them to
 //! the output.
 
-#[cfg(target_os = "linux")]
-mod alsa_output;
 mod drift;
 #[cfg(test)]
 pub(crate) mod fake;
@@ -10,7 +8,7 @@ mod sink;
 mod wav;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -21,12 +19,11 @@ use bounce_common::ids::StreamId;
 use bounce_common::protocol::PlayerState;
 use bounce_common::time::SinceBoot;
 use bounce_common::zone::Volume;
+use portable_atomic::AtomicU64;
 
 use crate::clock::{self, SharedOffset};
 use drift::{Correction, DeviceClock};
 
-#[cfg(target_os = "linux")]
-pub use alsa_output::{AlsaOutput, AlsaSink};
 pub use sink::{Clock, Frames, OpenError, Output, Sink, SinkError, WRITE_AHEAD};
 pub use wav::{WavOutput, WavStream};
 
@@ -283,7 +280,7 @@ impl<O: Output> Player<O> {
                 self.unavailable(wanted, None)
             }
         };
-        self.announce(before);
+        self.announce(&before);
     }
 
     fn track(&self, wanted: Wanted) -> Result<Track<O::Sink>, OpenError> {
@@ -313,7 +310,7 @@ impl<O: Output> Player<O> {
             } => self.retry(wanted, retry_at, now),
         };
         self.state = state;
-        self.announce(before);
+        self.announce(&before);
         let buffered: u64 = self.buffer.iter().map(|c| self.chunk_micros(c)).sum();
         self.counters.buffered_us.store(buffered, Ordering::Relaxed);
         wake
@@ -633,12 +630,12 @@ impl<O: Output> Player<O> {
     fn enter(&mut self, state: State<O::Sink>) {
         let before = self.state.reported();
         self.state = state;
-        self.announce(before);
+        self.announce(&before);
     }
 
-    fn announce(&self, before: PlayerState) {
+    fn announce(&self, before: &PlayerState) {
         let now = self.state.reported();
-        if now != before {
+        if now != *before {
             let _ = self.changes.send(now);
         }
     }

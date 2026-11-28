@@ -1,0 +1,4 @@
+disallowed-types = [
+    { path = "std::sync::atomic::AtomicU64", reason = "ESP32 has no 64-bit atomics; use portable_atomic::AtomicU64" },
+    { path = "std::sync::atomic::AtomicI64", reason = "ESP32 has no 64-bit atomics; use portable_atomic::AtomicI64" },
+]

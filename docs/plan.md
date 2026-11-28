@@ -33,7 +33,7 @@ get worked out when a step starts. Numbers in brackets are items in
 7. **Measure sync on hardware** [4]. Record both outputs with one
    microphone or a loopback capture and measure the offset over minutes.
    Done when there is a number, and the playout delay and
-   `client/src/player/drift.rs` are tuned to it.
+   `client-core/src/player/drift.rs` are tuned to it.
 8. **Output latency per speaker** [2, 10]. Let the admin API set it, then
    decide whether to measure it automatically. Done when two different
    sound cards play in sync.

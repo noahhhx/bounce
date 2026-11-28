@@ -2,18 +2,16 @@ use std::io::Read;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use bounce_client::clock;
-use bounce_client::config::{Config, OutputBackend};
-use bounce_client::link::{Backoff, Link};
 #[cfg(target_os = "linux")]
-use bounce_client::player::AlsaOutput;
-use bounce_client::player::{Output, WavOutput};
-use bounce_client::telemetry::{ForwardLayer, LogBuffer, LOG_CAPACITY};
-use bounce_client::transport::Tcp;
-use bounce_client::Device;
-use bounce_common::audio::Codec;
-use bounce_common::ids::{BootId, Version};
-use bounce_common::protocol::{Hello, OutputDevice, PROTOCOL_VERSION};
+use bounce_client::alsa_output::AlsaOutput;
+use bounce_client::config::{Config, OutputBackend};
+use bounce_client_core::clock;
+use bounce_client_core::link::{Backoff, Link};
+use bounce_client_core::player::{Output, WavOutput};
+use bounce_client_core::telemetry::{ForwardLayer, LogBuffer, LOG_CAPACITY};
+use bounce_client_core::transport::Tcp;
+use bounce_client_core::Device;
+use bounce_common::ids::BootId;
 use bounce_common::update::Target;
 use tracing::info;
 use tracing_subscriber::filter::LevelFilter;
@@ -70,32 +68,17 @@ fn run(
     logs: Arc<Mutex<LogBuffer>>,
     output: impl Output + Send + 'static,
 ) -> ExitCode {
-    let hello = hello(config, boot, output.devices());
+    let hello = bounce_client_core::hello(
+        config.client_id.clone(),
+        boot,
+        TARGET,
+        hostname(),
+        output.devices(),
+    );
     let server = config.server;
     info!(client = ?hello.client, boot = hello.boot.0, ?server, "starting");
     let device = Device::new(output, logs);
     Link::new(Tcp, server, Backoff::default(), hello, device).run()
-}
-
-fn hello(config: &Config, boot: BootId, outputs: Vec<OutputDevice>) -> Hello {
-    Hello {
-        protocol: PROTOCOL_VERSION,
-        client: config.client_id.clone(),
-        boot,
-        version: Version {
-            major: version_part(env!("CARGO_PKG_VERSION_MAJOR")),
-            minor: version_part(env!("CARGO_PKG_VERSION_MINOR")),
-            patch: version_part(env!("CARGO_PKG_VERSION_PATCH")),
-        },
-        target: TARGET,
-        hostname: hostname(),
-        outputs,
-        codecs: vec![Codec::PcmS16Le],
-    }
-}
-
-fn version_part(part: &str) -> u16 {
-    part.parse().expect("crate version parts fit in u16")
 }
 
 /// Random rather than derived from the clock, which a Pi without an RTC

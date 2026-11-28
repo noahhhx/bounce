@@ -21,7 +21,7 @@ yet proven on real hardware.
    started 0.7 to 6.4 ms apart and took about 3.5 s to slew together.
    After that they stayed within 0.3 ms, including after a 300 ms stall.
    Check whether a Pi's driver places the first chunk better, and tune
-   `client/src/player/drift.rs` if not.
+   `client-core/src/player/drift.rs` if not.
 
 ## Deployment
 
@@ -56,7 +56,7 @@ yet proven on real hardware.
 
 ## Speaker commands
 
-11. **The client ignores every command.** `client/src/lib.rs:99` drops all
+11. **The client ignores every command.** `client-core/src/lib.rs:94` drops all
     `ServerMessage::Command`s, so these do nothing:
     - `Identify`, which should play a chime so you can find the speaker
     - `RestartProcess` and `RebootDevice`
@@ -66,7 +66,7 @@ yet proven on real hardware.
 ## Health and metrics
 
 12. **Client metrics.** `MetricsCollector::sample` in
-    `client/src/telemetry.rs` is a `todo!()`.
+    `client/src/metrics.rs` is a `todo!()`.
 13. **Server metrics storage.** `append_metrics` and `metrics` in
     `server/src/telemetry.rs` are `todo!()`s, and the telemetry task has no
     request type for metrics.
@@ -98,7 +98,7 @@ yet proven on real hardware.
 ## Cleanup
 
 21. **Lint suppressions.** Both `server/src/lib.rs` and `client/src/lib.rs`
-    turn off the unused-variable and dead-code lints with
+    (the Linux shell) turn off the unused-variable and dead-code lints with
     `#![expect(…, reason = "sketch: bodies are todo!()")]`. Remove them once
     the stubs are filled in, or the lints will keep hiding real dead code.
 22. **Leftover agent worktrees.** There are six under `.claude/worktrees/`.
@@ -111,32 +111,35 @@ The speaker hardware isn't decided yet. Linux boards (Pi or others) and
 the ESP32-S3 with an I2S amp are both candidates, and supporting both is
 an option.
 
-24. **Split the client into a portable core and platform shells.** The
-    core keeps the code that never touches the OS: `Device`, `ClockSync`,
-    the player's scheduling, and the log buffer. Each shell supplies the
-    rest:
-    - the transport and server discovery (`TcpStream` and `mdns-sd` in
-      `client/src/transport.rs`)
-    - the audio output. The `Output` and `Sink` traits in
-      `client/src/player/sink.rs` are the seam: WAV and ALSA implement
-      them, and I2S would too.
-    - the client ID and state storage (`/etc/machine-id` and `--data-dir`
-      in `client/src/config.rs`, or the MAC address and NVS)
-    - system metrics (`/proc`, `/sys` and `vcgencmd` in
-      `client/src/telemetry.rs`)
-    - the updater (systemd and a `current` symlink in
-      `client/src/updater.rs`, or ESP-IDF's A/B OTA partitions with
-      rollback)
+24. **Split the client into a portable core and platform shells.** Done.
+    `client-core` holds `Device`, `ClockSync`, the link, TCP framing, the
+    player with its WAV output, and the log buffer, using only `std`. Each
+    shell supplies the output, discovery, client ID, metrics and updater:
+    - `client/` is the Linux shell: ALSA, mDNS, `/etc/machine-id`, and
+      the metrics and updater stubs. It is the one the verify and pi-lab
+      skills run, and it runs on the lab Pi.
+    - `client-esp/` is the ESP-IDF shell for an ESP32-S3: Wi-Fi, I2S, and
+      the client ID from the factory MAC. Its firmware builds and links
+      with the toolchain from `provisioning/esp/`, but it has not run on
+      a board.
 
-    The Linux shell stays the one the verify skill runs, whatever ships on
-    speakers.
-25. **ESP32 trial.** Build an esp-idf shell for an ESP32-S3 devkit and a
-    MAX98357A that joins the server, syncs its clock and plays the test
-    tone over I2S. Record it next to a WAV client and measure the offset
-    over several minutes. Still to check: the forked Xtensa toolchain
-    (`espup`), `mdns-sd` on lwIP (ESP-IDF's mDNS is the fallback), and Wi-Fi
-    setup over BLE or SoftAP. The result decides whether 5–7 still matter
-    or need ESP32 versions.
+    Still open: metrics and updates for the ESP shell (NVS, A/B OTA
+    partitions with rollback).
+25. **ESP32 trial.** Flash `client-esp` to an ESP32-S3 devkit with a
+    MAX98357A, check that it joins the server, syncs its clock and plays
+    the test tone, and record it next to a WAV client to measure the
+    offset over several minutes. Still to check:
+    - The I2S sink's clock. It assumes the nominal sample rate because the
+      DMA ring reports nothing about what it has played. If the offset
+      drifts, count the driver's `on_sent` events instead.
+    - Discovery. The server address is fixed at build time. Try `mdns-sd`
+      on lwIP, with ESP-IDF's mDNS as the fallback.
+    - Wi-Fi setup over BLE or SoftAP. The credentials are fixed at build
+      time for now.
+    - Memory. The player queues up to 256 chunks (about 490 KB), which
+      needs the devkit's PSRAM.
+
+    The result decides whether 5–7 still matter or need ESP32 versions.
 
 ## Suggested order
 

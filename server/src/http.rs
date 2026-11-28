@@ -1,13 +1,16 @@
-//! The server's HTTP listener. It serves release artifacts to updating
-//! clients and the JSON API that the web UI and the verify harness use:
+//! The server's HTTP listener. It serves the web UI, release artifacts to
+//! updating clients, and the JSON API that the web UI and the verify
+//! harness use:
 //!
 //! - `GET /api/state` returns the latest [`StateView`].
-//! - `POST /api/admin` takes one [`crate::hub::AdminRequest`] as JSON and
+//! - `POST /api/admin` takes one [`AdminRequest`] as JSON and
 //!   answers `202 Accepted` once the hub has it queued. The change shows in
 //!   the next `/api/state`, not in the response.
 //! - `GET /api/logs?client=<32 hex>&limit=<n>` returns that client's newest
 //!   `n` stored log records (default 100) as [`LogView`] JSON, newest last.
-//! - `GET <artifact_path>` serves a published release.
+//! - `GET /releases/<path>` serves a published release's artifact.
+//! - Any other `GET` serves a file of the built web UI, with `/` as
+//!   `index.html`.
 
 use std::convert::Infallible;
 use std::io;
@@ -23,16 +26,13 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use log::debug;
-use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
-use bounce_common::ids::{ClientId, SourceId, StreamId, Version, ZoneId};
-use bounce_common::protocol::{DesiredState, ReportedState};
+use bounce_common::api::{AdminRequest, LogView, StateView};
+use bounce_common::ids::ClientId;
 use bounce_common::telemetry::Level;
-use bounce_common::zone::{Volume, Zone};
 
-use crate::hub::{AdminRequest, HubEvent};
-use crate::source::SourceKind;
+use crate::hub::HubEvent;
 use crate::telemetry::{LogQuery, StoredLog, Telemetry};
 
 /// Far above any admin request. Caps what one request can make the server
@@ -42,37 +42,6 @@ const MAX_ADMIN_BODY: usize = 64 * 1024;
 const DEFAULT_LOG_LIMIT: usize = 100;
 
 type Reply = Response<Full<Bytes>>;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct StateView {
-    pub clients: Vec<ClientView>,
-    pub zones: Vec<Zone>,
-    pub sources: Vec<SourceView>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ClientView {
-    pub id: ClientId,
-    pub hostname: String,
-    pub version: Version,
-    pub online: bool,
-    pub zone: Option<ZoneId>,
-    pub desired: DesiredState,
-    pub reported: Option<ReportedState>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct LogView {
-    /// Hex, since a JSON number loses the low bits of a random `u64`.
-    pub boot: String,
-    pub seq: u64,
-    /// Microseconds since the Unix epoch.
-    pub wall_us: u64,
-    pub level: Level,
-    pub target: String,
-    pub message: String,
-    pub fields: Vec<(String, String)>,
-}
 
 impl From<StoredLog> for LogView {
     fn from(log: StoredLog) -> Self {
@@ -89,16 +58,6 @@ impl From<StoredLog> for LogView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct SourceView {
-    pub id: SourceId,
-    pub kind: SourceKind,
-    pub name: String,
-    pub volume: Volume,
-    /// `None` while idle.
-    pub stream: Option<StreamId>,
-}
-
 /// One task per connection. A failed connection is logged and dropped.
 ///
 /// # Errors
@@ -108,13 +67,14 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     hub: mpsc::UnboundedSender<HubEvent>,
     state: watch::Receiver<StateView>,
-    artifact_dir: PathBuf,
+    dirs: Dirs,
     telemetry: Telemetry,
 ) -> io::Result<Infallible> {
     let api = Api {
         hub,
         state,
-        artifact_dir: Arc::from(artifact_dir),
+        web_dir: Arc::from(dirs.web),
+        release_dir: Arc::from(dirs.releases),
         telemetry,
     };
     loop {
@@ -130,11 +90,20 @@ pub async fn serve(
     }
 }
 
+/// What the HTTP listener serves files from.
+pub struct Dirs {
+    /// The built web UI.
+    pub web: PathBuf,
+    /// Published release artifacts.
+    pub releases: PathBuf,
+}
+
 #[derive(Clone)]
 struct Api {
     hub: mpsc::UnboundedSender<HubEvent>,
     state: watch::Receiver<StateView>,
-    artifact_dir: Arc<Path>,
+    web_dir: Arc<Path>,
+    release_dir: Arc<Path>,
     telemetry: Telemetry,
 }
 
@@ -145,7 +114,13 @@ impl Api {
             (Method::GET, "/api/state") => self.state(),
             (Method::GET, "/api/logs") => self.logs(request.uri().query()).await,
             (Method::POST, "/api/admin") => self.admin(request.into_body()).await,
-            (Method::GET, path) => self.artifact(path).await,
+            (Method::GET, path) if path.starts_with("/api/") => {
+                text(StatusCode::NOT_FOUND, "not found")
+            }
+            (Method::GET, path) => match path.strip_prefix("/releases") {
+                Some(release) => file(&self.release_dir, release).await,
+                None => file(&self.web_dir, path).await,
+            },
             _ => text(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         })
     }
@@ -196,15 +171,30 @@ impl Api {
         }
         text(StatusCode::ACCEPTED, "accepted")
     }
+}
 
-    async fn artifact(&self, path: &str) -> Reply {
-        let Some(relative) = artifact_path(path) else {
-            return text(StatusCode::NOT_FOUND, "not found");
-        };
-        match tokio::fs::read(self.artifact_dir.join(relative)).await {
-            Ok(bytes) => reply(StatusCode::OK, "application/octet-stream", bytes),
-            Err(_) => text(StatusCode::NOT_FOUND, "not found"),
-        }
+async fn file(dir: &Path, path: &str) -> Reply {
+    let path = if path == "/" { "/index.html" } else { path };
+    let Some(relative) = relative_path(path) else {
+        return text(StatusCode::NOT_FOUND, "not found");
+    };
+    match tokio::fs::read(dir.join(relative)).await {
+        Ok(bytes) => reply(StatusCode::OK, content_type(relative), bytes),
+        Err(_) => text(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+/// `application/wasm` matters: browsers only stream-compile wasm served
+/// with it.
+fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        Some("css") => "text/css",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        _ => "application/octet-stream",
     }
 }
 
@@ -225,8 +215,8 @@ fn logs_params(query: &str) -> Result<(ClientId, usize), String> {
     Ok((client.ok_or("client=<32 hex> is required")?, limit))
 }
 
-/// Plain names only, so no request reaches outside the artifact dir.
-fn artifact_path(path: &str) -> Option<&Path> {
+/// Plain names only, so no request reaches outside the served dir.
+fn relative_path(path: &str) -> Option<&Path> {
     let relative = Path::new(path.strip_prefix('/')?);
     relative
         .components()
@@ -252,9 +242,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn artifact_paths_stay_inside_the_artifact_dir() {
+    fn served_paths_stay_inside_the_served_dir() {
         assert_eq!(
-            artifact_path("/x86_64/bounce-client-0.2.0"),
+            relative_path("/x86_64/bounce-client-0.2.0"),
             Some(Path::new("x86_64/bounce-client-0.2.0"))
         );
         for escape in [
@@ -263,7 +253,7 @@ mod tests {
             "//etc/passwd",
             "/./a",
         ] {
-            assert_eq!(artifact_path(escape), None, "{escape}");
+            assert_eq!(relative_path(escape), None, "{escape}");
         }
     }
 

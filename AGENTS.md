@@ -10,7 +10,11 @@ workspace. The `server` crate acts as a Spotify Connect target (via
 librespot) and broadcasts the audio stream to lightweight clients (e.g. on
 Pi Zeros attached to speakers). The `web` crate is a Leptos UI that controls
 which clients/zones play and at what volume. The `common` crate holds the
-protocol and domain types shared across the workspace.
+protocol and domain types shared across the workspace, including the
+HTTP API types in `common/src/api.rs` that the server and the web UI both
+use. The web UI builds to wasm with `trunk build` in `web/`, using the
+target and tools from the devenv shell, and the server serves `web/dist`
+through `--web-dir`.
 
 The speaker client is split in three. `client-core` is the portable part:
 device state, clock sync, the link, the player and the log buffer, using

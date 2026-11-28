@@ -1,3 +1,4 @@
+pub mod api;
 pub mod audio;
 pub mod ids;
 pub mod protocol;

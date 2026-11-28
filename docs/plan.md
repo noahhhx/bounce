@@ -34,9 +34,10 @@ get worked out when a step starts. Numbers in brackets are items in
    microphone or a loopback capture and measure the offset over minutes.
    Done when there is a number, and the playout delay and
    `client-core/src/player/drift.rs` are tuned to it.
-8. **Output latency per speaker** [2, 10]. Let the admin API set it, then
-   decide whether to measure it automatically. Done when two different
-   sound cards play in sync.
+8. **Output latency per speaker** [2, 10]. The admin API and the web UI
+   set it. Still to do: decide whether to measure it automatically. Done
+   when two different sound cards play in sync, which needs a second,
+   different card.
 
 ## 3. Make it installable
 
@@ -54,8 +55,9 @@ get worked out when a step starts. Numbers in brackets are items in
 
 12. **Speaker commands** [11]. `Identify` first, since it is how you find
     a speaker in a room. Then restart and reboot.
-13. **Web UI** [9, 10]. List speakers and zones, move speakers, pick a
-    source, set volume. Done when nothing needs `curl`.
+13. **Web UI** [9, 10]. Done. The server serves it at `/`. Every admin
+    request except releases and commands has a control, and the verify
+    skill drives each one in headless Chromium.
 
 ## 5. Make problems visible
 

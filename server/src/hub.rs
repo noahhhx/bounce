@@ -4,26 +4,26 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use log::warn;
-use serde::Deserialize;
 
+use bounce_common::api::{
+    AdminRequest, ClientView, SourceKind, SourceView, StateView, TrackMetadata,
+};
 use bounce_common::audio::AudioFormat;
-use bounce_common::ids::{ClientId, SourceId, StreamId, Version, ZoneId};
+use bounce_common::ids::{ClientId, SourceId, StreamId, ZoneId};
 use bounce_common::protocol::{
-    ClientMessage, Command, DesiredState, Hello, Playback, Revision, ServerMessage,
+    ClientMessage, DesiredState, Hello, Playback, Revision, ServerMessage,
 };
 use bounce_common::telemetry::Level;
-use bounce_common::update::Release;
 use bounce_common::zone::{Volume, Zone};
 
 use crate::fleet::{ClientRecord, Fleet, Liveness, OfflineCause};
 use crate::health::{Alert, AlertKey, Thresholds};
-use crate::http::{ClientView, SourceView, StateView};
 use crate::session::SessionId;
 use crate::snapshot::Snapshot;
-use crate::source::{SourceControl, SourceEvent, SourceKind, TrackMetadata};
+use crate::source::{SourceControl, SourceEvent};
 use crate::updates::ReleaseCatalog;
 
 pub struct Hub {
@@ -81,46 +81,6 @@ pub enum HubEvent {
         event: SourceEvent,
     },
     Admin(AdminRequest),
-}
-
-/// What the web UI can ask for.
-#[derive(Debug, Deserialize)]
-pub enum AdminRequest {
-    UpsertZone {
-        zone: ZoneId,
-        name: String,
-    },
-    MoveClient {
-        client: ClientId,
-        zone: Option<ZoneId>,
-    },
-    /// Which zones hear the Spotify device is chosen here, not in Spotify.
-    RouteZone {
-        zone: ZoneId,
-        source: Option<SourceId>,
-    },
-    SetZoneVolume {
-        zone: ZoneId,
-        volume: Volume,
-    },
-    SetSourceVolume {
-        source: SourceId,
-        volume: Volume,
-    },
-    RenameClient {
-        client: ClientId,
-        name: String,
-    },
-    PublishRelease(Release),
-    /// `None` tracks the latest release for the client's target.
-    PinRelease {
-        client: ClientId,
-        version: Option<Version>,
-    },
-    SendCommand {
-        client: ClientId,
-        command: Command,
-    },
 }
 
 #[derive(Debug)]
@@ -287,6 +247,14 @@ impl Hub {
                     });
                 }
             },
+            AdminRequest::DeleteZone { zone } => {
+                let Some(deleted) = self.zones.remove(&zone) else {
+                    return warn!("delete of unknown zone {zone:?}");
+                };
+                for client in &deleted.members {
+                    self.move_client(client, None);
+                }
+            }
             AdminRequest::MoveClient { client, zone } => self.move_client(&client, zone),
             AdminRequest::RouteZone { zone, source } => {
                 if let Some(source) = source.filter(|s| !self.sources.contains_key(s)) {
@@ -316,6 +284,21 @@ impl Hub {
                     record.name = Some(name);
                 }
             }
+            AdminRequest::SetOutputLatency { client, latency_us } => {
+                if let Some(record) = self.client_mut(&client) {
+                    record.output_latency = latency_us;
+                }
+            }
+            AdminRequest::ForgetClient { client } => match self.fleet.get(&client) {
+                Some(record) if record.is_online() => {
+                    warn!("not forgetting online client {client:?}");
+                }
+                Some(_) => {
+                    self.move_client(&client, None);
+                    self.fleet.remove(&client);
+                }
+                None => warn!("forget of unknown client {client:?}"),
+            },
             AdminRequest::PinRelease { client, version } => {
                 if let Some(record) = self.client_mut(&client) {
                     record.release_pin = version;
@@ -457,6 +440,7 @@ impl Hub {
                 version: record.hello.version,
                 online: record.is_online(),
                 zone: record.zone,
+                output_latency: record.output_latency,
                 desired: record.desired.clone(),
                 reported: record.reported.clone(),
             })
@@ -472,6 +456,7 @@ impl Hub {
                 kind: state.kind,
                 name: state.name.clone(),
                 volume: state.volume,
+                track: state.track.clone(),
                 stream: match state.playback {
                     SourcePlayback::Active { stream, .. } => Some(stream),
                     SourcePlayback::Idle => None,
@@ -523,7 +508,7 @@ impl Hub {
                 .unwrap_or_default(),
             volume: Volume::new(u8::try_from(volume).unwrap_or(u8::MAX)),
             muted: false,
-            output_latency: Duration::ZERO,
+            output_latency: record.output_latency.duration(),
             log_level: Level::Info,
             playback,
             release: self.catalog.release_for(record).cloned(),
@@ -539,10 +524,14 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::Duration;
 
+    use bounce_common::api::OutputLatency;
     use bounce_common::audio::Codec;
-    use bounce_common::ids::BootId;
-    use bounce_common::protocol::{OutputDevice, PlayerState, ReportedState, PROTOCOL_VERSION};
+    use bounce_common::ids::{BootId, Version};
+    use bounce_common::protocol::{
+        Command, OutputDevice, PlayerState, ReportedState, PROTOCOL_VERSION,
+    };
     use bounce_common::update::{Target, UpdateState};
 
     use super::*;
@@ -776,6 +765,86 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_zone_leaves_its_members_idle_in_no_zone() {
+        let t0 = Instant::now();
+        let (mut hub, _) = routed(t0);
+        start_tone(&mut hub, t0);
+
+        let effects = admin(&mut hub, AdminRequest::DeleteZone { zone: KITCHEN }, t0);
+        let sent = desired(&effects);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1.playback, Playback::Idle);
+        assert_eq!(sent[0].1.volume, Volume::new(0));
+        assert_eq!(subscription_changes(&effects), [(false, TONE, client(1))]);
+        let saved = persisted(&effects).expect("the deletion is saved");
+        assert!(saved.zones.is_empty());
+        assert_eq!(saved.clients[&client(1)].zone, None);
+        assert_eq!(hub.view().zones, []);
+        assert_eq!(hub.view().clients[0].zone, None);
+    }
+
+    #[test]
+    fn a_forgotten_client_is_gone_and_rejoins_in_no_zone() {
+        let t0 = Instant::now();
+        let (mut hub, _) = kitchen_then_gone(t0);
+
+        let effects = admin(
+            &mut hub,
+            AdminRequest::ForgetClient { client: client(1) },
+            t0,
+        );
+        let saved = persisted(&effects).expect("forgetting is saved");
+        assert!(saved.clients.is_empty());
+        assert!(saved.zones[&KITCHEN].members.is_empty());
+        assert_eq!(hub.view().clients, []);
+
+        let effects = hub.handle(connected(1, 2), secs(t0, 1));
+        let view = hub.view();
+        assert_eq!(view.clients[0].zone, None);
+        assert_eq!(view.clients[0].desired.name, "pi-1");
+        assert!(view.zones[0].members.is_empty());
+        assert_eq!(desired(&effects)[0].1.playback, Playback::Idle);
+        assert_eq!(subscription_changes(&effects), []);
+    }
+
+    #[test]
+    fn output_latency_reaches_the_client_and_survives_a_restart() {
+        let t0 = Instant::now();
+        let (mut hub, _) = routed(t0);
+        let latency = OutputLatency::from_micros(15_000).unwrap();
+
+        let request = AdminRequest::SetOutputLatency {
+            client: client(1),
+            latency_us: latency,
+        };
+        let effects = admin(&mut hub, request, t0);
+        let sent = desired(&effects);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1.output_latency, Duration::from_millis(15));
+        assert_eq!(hub.view().clients[0].output_latency, latency);
+
+        let saved = persisted(&effects).expect("the latency is saved");
+        let mut restarted = restored(saved);
+        let effects = restarted.handle(connected(1, 2), secs(t0, 1));
+        let resent = desired(&effects);
+        assert_eq!(resent[0].1.output_latency, Duration::from_millis(15));
+        assert_eq!(resent[0].1.revision, sent[0].1.revision);
+    }
+
+    #[test]
+    fn a_snapshot_from_before_output_latency_loads_as_zero() {
+        let t0 = Instant::now();
+        let (_, saved) = kitchen_then_gone(t0);
+        let mut json = serde_json::to_value(&saved).unwrap();
+        for client in json["clients"].as_object_mut().unwrap().values_mut() {
+            client.as_object_mut().unwrap().remove("output_latency");
+        }
+        let old: Snapshot = serde_json::from_value(json).unwrap();
+        let view = restored(old).view();
+        assert_eq!(view.clients[0].output_latency, OutputLatency::default());
+    }
+
+    #[test]
     fn unrouting_goes_idle_with_a_new_revision_and_unsubscribes() {
         let t0 = Instant::now();
         let (mut hub, _) = routed(t0);
@@ -980,9 +1049,16 @@ mod tests {
                 name: "x".to_owned(),
             },
             AdminRequest::SendCommand {
-                client: nobody,
+                client: nobody.clone(),
                 command: Command::Identify,
             },
+            AdminRequest::DeleteZone { zone: nowhere },
+            AdminRequest::SetOutputLatency {
+                client: nobody.clone(),
+                latency_us: OutputLatency::MAX,
+            },
+            AdminRequest::ForgetClient { client: nobody },
+            AdminRequest::ForgetClient { client: client(1) },
         ];
         for request in requests {
             let label = format!("{request:?}");

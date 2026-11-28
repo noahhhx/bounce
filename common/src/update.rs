@@ -27,7 +27,7 @@ pub enum Target {
 }
 
 /// Client-side progress toward the release in its desired state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UpdateState {
     UpToDate,
     Downloading {

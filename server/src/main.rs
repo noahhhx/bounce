@@ -145,7 +145,10 @@ async fn main() {
         http_listener,
         events_tx.clone(),
         state_rx,
-        releases,
+        http::Dirs {
+            web: config.web_dir,
+            releases,
+        },
         telemetry.clone(),
     );
     tokio::spawn(exit_when_stopped(api));

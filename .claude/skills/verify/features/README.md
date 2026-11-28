@@ -58,4 +58,5 @@ user-visible behavior. It then has exactly four H2 sections, in this order.
 - [Volume](./volume.md) covers zone volume, source volume, and how they reach each speaker's output.
 - [Multi-room sync](./sync.md) covers speakers in zones on the same source playing the same audio at the same moment.
 - [Client logs](./logs.md) covers a speaker's log records reaching the server, surviving a server outage, and never arriving twice.
+- [Web UI](./web-ui.md) covers the browser page driving every admin request, in headless Chromium.
 - [Sound card output](./sound-card.md) covers a speaker playing through ALSA, staying aligned with another sound-card speaker, and recovering from a busy device.

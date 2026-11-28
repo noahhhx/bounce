@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Runs web-ui-check against the current bounce-local run, with Playwright
+# and headless Chromium from nixpkgs.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+run=$(readlink -f "$here/../../../../target/verify/current")
+[[ -f $run/run.env ]] || { echo "web-ui: no current run; start one with bounce-local up --clients 3" >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$run/run.env"
+paths=$(nix build --no-link --print-out-paths --impure --expr \
+  'with import (builtins.getFlake "nixpkgs") {}; [ (python3.withPackages (p: [p.playwright])) playwright-driver.browsers ]')
+python=$(grep python3 <<<"$paths")/bin/python3
+export PLAYWRIGHT_BROWSERS_PATH=$(grep playwright-browsers <<<"$paths")
+RUN=$run HTTP=$HTTP exec "$python" "$here/web-ui-check"

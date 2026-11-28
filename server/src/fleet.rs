@@ -5,6 +5,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use bounce_common::api::OutputLatency;
 use bounce_common::ids::{BootId, ClientId, Version, ZoneId};
 use bounce_common::protocol::{DesiredState, Hello, Playback, ReportedState, Revision};
 use bounce_common::telemetry::{Fault, Level, MetricsSample};
@@ -26,6 +27,7 @@ pub struct ClientRecord {
     pub name: Option<String>,
     pub liveness: Liveness,
     pub zone: Option<ZoneId>,
+    pub output_latency: OutputLatency,
     pub desired: DesiredState,
     /// `None` between a connect and the client's first report.
     pub reported: Option<ReportedState>,
@@ -77,6 +79,7 @@ impl Fleet {
                         cause: OfflineCause::NotSeenSinceServerStart,
                     },
                     zone: saved.zone,
+                    output_latency: saved.output_latency,
                     desired: saved.desired,
                     reported: None,
                     metrics: VecDeque::new(),
@@ -99,6 +102,7 @@ impl Fleet {
                     hello: record.hello.clone(),
                     name: record.name.clone(),
                     zone: record.zone,
+                    output_latency: record.output_latency,
                     desired: record.desired.clone(),
                     release_pin: record.release_pin,
                     bad_releases: record.bad_releases.clone(),
@@ -156,6 +160,7 @@ impl Fleet {
                 name: None,
                 liveness,
                 zone: None,
+                output_latency: OutputLatency::default(),
                 reported: None,
                 metrics: VecDeque::new(),
                 faults: VecDeque::new(),
@@ -163,6 +168,10 @@ impl Fleet {
                 bad_releases: BTreeSet::new(),
             }),
         }
+    }
+
+    pub fn remove(&mut self, id: &ClientId) -> Option<ClientRecord> {
+        self.clients.remove(id)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&ClientId, &ClientRecord)> {

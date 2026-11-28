@@ -20,8 +20,8 @@ Bounce has three parts:
 - `bounce-client` runs on each speaker, for example on a Raspberry Pi Zero
   wired to an amplifier. It finds the server, receives the audio, and
   plays it at the time the server asks for.
-- The web UI controls which rooms play and how loud. It is not built yet.
-  Until it is, you control Bounce through the [HTTP API](reference/http-api.md).
+- The [web UI](features/web-ui.md) controls which rooms play and how
+  loud. The server serves it on its HTTP port.
 
 !!! warning "Early development"
     Bounce is not ready for everyday listening. Speakers play through

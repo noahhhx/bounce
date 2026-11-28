@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use super::{Source, SourceControl, SourceKind, SourceOutput};
+use bounce_common::api::SourceKind;
+
+use super::{Source, SourceControl, SourceOutput};
 
 const CHUNKS_PER_SECOND: u32 = 100;
 const SINE_PEAK: i16 = 3_000;

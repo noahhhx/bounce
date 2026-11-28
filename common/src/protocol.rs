@@ -123,7 +123,7 @@ pub enum Playback {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportedState {
     pub applied: Revision,
     pub player: PlayerState,

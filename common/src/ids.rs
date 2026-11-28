@@ -13,6 +13,11 @@ impl ClientId {
         let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
         (raw.len() == 32 && raw.bytes().all(hex)).then(|| Self(raw.to_owned()))
     }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl TryFrom<String> for ClientId {

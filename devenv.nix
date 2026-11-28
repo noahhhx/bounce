@@ -16,13 +16,18 @@ in
     pkgs.yq-go
     pkgs.cloud-init
     pkgs.netplan
+    # web: build the Leptos UI to wasm. wasm-bindgen-cli must match the
+    # wasm-bindgen version pinned in web/Cargo.toml.
+    pkgs.trunk
+    pkgs.wasm-bindgen-cli
+    pkgs.binaryen
   ];
 
   # https://devenv.sh/languages/rust/
   languages.rust = {
     enable = true;
     channel = "stable";
-    targets = [ "aarch64-unknown-linux-gnu" ];
+    targets = [ "aarch64-unknown-linux-gnu" "wasm32-unknown-unknown" ];
     components = [
       "rustc"
       "cargo"

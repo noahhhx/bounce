@@ -11,6 +11,7 @@ heard together sound like an echo.
 - `sync-cross-zone` keeps speakers in different zones on the same source aligned.
 - `sync-late-join` aligns a speaker that starts playing after the stream began.
 - `sync-reconnect` realigns a speaker after it drops and rejoins mid-stream.
+- `sync-latency` sets a speaker's output latency, which reaches its desired state and survives a restart.
 
 ## How to get to it (user POV)
 
@@ -45,6 +46,14 @@ Preconditions:
 
 ## Gotchas
 
+- `sync-latency` cannot be heard locally. The `.timing` sidecar records
+  when a frame is heard, which already includes the latency, so `$B sync`
+  reads the same spread at any latency. Prove it with
+  `$B wait '.clients[] | select(.id == "'$C2'") | .output_latency == 12500 and .desired.output_latency == {"secs":0,"nanos":12500000} and .reported.applied == .desired.revision'`
+  after `{"SetOutputLatency":{"client":"'$C2'","latency_us":12500}}`, and
+  check that `latency_us` 500001 returns 400. The player test
+  `output_latency_brings_the_deadline_forward` covers the effect on
+  timing. Two different sound cards are needed to prove the effect by ear.
 - The 1000 µs bar is a starting point for loopback, not a product
   requirement. Replace it once the project sets one.
 - On one machine every process shares a clock and loopback has no jitter.

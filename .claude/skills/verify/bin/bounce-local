@@ -91,8 +91,11 @@ cmd_up() {
   done
   need_tools
   local bin=${BOUNCE_BIN_DIR:-$REPO/target/debug}
+  local web=${BOUNCE_WEB_DIR:-$REPO/web/dist}
   if [[ -z ${BOUNCE_BIN_DIR:-} ]]; then
+    command -v trunk >/dev/null || die "trunk not on PATH. Run inside the devenv shell, or set BOUNCE_BIN_DIR and BOUNCE_WEB_DIR."
     cargo build --quiet --manifest-path "$REPO/Cargo.toml" -p bounce-server -p bounce-client
+    (cd "$REPO/web" && trunk build --quiet --dist "$web") || die "up: trunk build failed"
   fi
 
   RUN="$RUNS/$(date +%Y%m%d-%H%M%S)-$$"
@@ -100,13 +103,13 @@ cmd_up() {
   ln -sfn "$RUN" "$RUNS/current"
 
   spawn server "$bin/bounce-server" --listen 127.0.0.1:0 --http 127.0.0.1:0 \
-    --data-dir "$RUN/state/server" --no-mdns --source test-tone
+    --data-dir "$RUN/state/server" --web-dir "$web" --no-mdns --source test-tone
 
   local line session http
   line=$(await_ready 0)
   session=$(sed -n 's/.* session=\([^ ]*\).*/\1/p' <<<"$line")
   http=$(sed -n 's/.* http=\([^ ]*\).*/\1/p' <<<"$line")
-  printf 'SESSION=%s\nHTTP=%s\nCLIENTS=%s\nBIN=%s\nPREBUILT=%s\n' "$session" "$http" "$clients" "$bin" "$([[ -n ${BOUNCE_BIN_DIR:-} ]] && echo 1 || echo 0)" >"$RUN/run.env"
+  printf 'SESSION=%s\nHTTP=%s\nCLIENTS=%s\nBIN=%s\nWEB=%s\nPREBUILT=%s\n' "$session" "$http" "$clients" "$bin" "$web" "$([[ -n ${BOUNCE_BIN_DIR:-} ]] && echo 1 || echo 0)" >"$RUN/run.env"
 
   local i
   for ((i = 1; i <= clients; i++)); do
@@ -145,7 +148,8 @@ cmd_doctor() {
     else
       newest=$({
         find "$REPO"/{common,server} -name '*.rs' -newer "$BIN/bounce-server" -print -quit
-        find "$REPO"/{common,client} -name '*.rs' -newer "$BIN/bounce-client" -print -quit
+        find "$REPO"/{common,client-core,client} -name '*.rs' -newer "$BIN/bounce-client" -print -quit
+        find "$REPO"/{common,web} -path "$WEB" -prune -o -newer "$WEB/index.html" -type f \( -name '*.rs' -o -name '*.html' -o -name '*.css' \) -print -quit
       } | head -1)
       [[ -z $newest ]] && echo "build    current" || { ok=0; echo "build    STALE: $newest is newer than the binaries; rerun up"; }
     fi

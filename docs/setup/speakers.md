@@ -6,9 +6,10 @@ and plays what the server sends.
 !!! warning "Sound card output is new"
     The client plays through the ALSA `default` device, but it has not
     been tested on a Raspberry Pi yet. Speakers with different sound cards
-    can play slightly out of sync, because the server cannot set each
-    speaker's output latency yet. To check what a speaker receives, write
-    it to WAV files with `--output wav:<dir>`.
+    can play slightly out of sync until you set each speaker's
+    [output latency](../features/sync.md#speakers-with-different-sound-cards).
+    To check what a speaker receives, write it to WAV files with
+    `--output wav:<dir>`.
 
 ## Build the client
 

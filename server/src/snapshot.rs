@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use bounce_common::api::OutputLatency;
 use bounce_common::ids::{ClientId, Version, ZoneId};
 use bounce_common::protocol::{DesiredState, Hello};
 use bounce_common::zone::Zone;
@@ -20,6 +21,9 @@ pub struct SavedClient {
     pub hello: Hello,
     pub name: Option<String>,
     pub zone: Option<ZoneId>,
+    /// Missing from snapshots written before it could be set.
+    #[serde(default)]
+    pub output_latency: OutputLatency,
     pub desired: DesiredState,
     pub release_pin: Option<Version>,
     pub bad_releases: BTreeSet<Version>,
@@ -107,6 +111,7 @@ mod tests {
             },
             name: Some("Kitchen left".to_owned()),
             zone: Some(ZoneId(3)),
+            output_latency: OutputLatency::from_micros(15_000).unwrap(),
             desired: DesiredState {
                 revision: Revision(12),
                 name: "Kitchen left".to_owned(),

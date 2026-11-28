@@ -27,7 +27,7 @@ The harness depends on these flags and outputs. They are documented in
 `client-core/src/player/wav.rs`. If one changes, update the harness in the same
 change.
 
-- Server: `--listen 127.0.0.1:0 --http 127.0.0.1:0 --data-dir <dir> --no-mdns --source test-tone`.
+- Server: `--listen 127.0.0.1:0 --http 127.0.0.1:0 --data-dir <dir> --web-dir <dir> --no-mdns --source test-tone`.
   Once bound, it prints `bounce-server ready session=<addr> http=<addr>`
   to stdout.
 - Client: `--client-id <32 hex> --server <addr> --data-dir <dir> --output wav:<dir>`.
@@ -37,12 +37,20 @@ change.
   `GET /api/logs?client=<32 hex>&limit=<n>` returns that client's newest
   `n` stored log records (default 100), newest last, as a JSON array of
   `{boot, seq, wall_us, level, target, message, fields}`. `boot` is hex,
-  and a malformed query returns 400.
+  and a malformed query returns 400. Any other `GET` serves the built web
+  UI from `--web-dir`, which `up` builds with `trunk build` into
+  `web/dist`. Set `BOUNCE_WEB_DIR` with `BOUNCE_BIN_DIR` to use a prebuilt
+  one.
 - WAV sink: `stream-<id>.wav` (16-bit PCM, 44-byte header) next to
   `stream-<id>.timing` (`<first frame> <play_at us> <wall us>` per chunk,
   where `wall us` is when that frame plays on the host wall clock).
 
-**Current status (2026-10-14).** `$B up --clients 2` gives a healthy
+**Current status (2026-11-28).** The [web UI](features/web-ui.md) recipe
+passes: `bin/web-ui` drives every control in headless Chromium against a
+3-client run. `DeleteZone`, `ForgetClient` and `SetOutputLatency` pass
+their [zones](features/zones.md) and [sync](features/sync.md) steps.
+
+**Status as of 2026-10-14.** `$B up --clients 2` gives a healthy
 doctor. Clients connect, converge on their desired state, stay online, and
 reconnect by themselves. Every step of [join](features/join.md),
 [zones](features/zones.md), [volume](features/volume.md),
@@ -105,7 +113,8 @@ names its exit status. Its stderr is in `evidence/<name>.log`.
 Everything a user does happens through the web UI, which calls the same
 `/api/admin` endpoint the harness uses. Drive only through `$B api` and
 `$B wait`, which record every request, response and wait in
-`evidence/api.log`.
+`evidence/api.log`. To prove the page itself, run `bin/web-ui`, which
+drives it in headless Chromium (see [web UI](features/web-ui.md)).
 
 ```sh
 $B api GET /api/state | jq .

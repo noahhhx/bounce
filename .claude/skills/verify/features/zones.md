@@ -11,12 +11,16 @@ zone, stays silent.
 - `zone-move` puts a speaker in a zone, moves it to another zone, or removes it from all zones.
 - `zone-route` makes every speaker in a zone play a source.
 - `zone-unroute` silences a zone.
+- `zone-delete` deletes a zone and leaves its speakers idle in no zone.
+- `client-forget` removes an offline speaker and its settings, and ignores an online one.
 
 ## How to get to it (user POV)
 
 - Create or rename a room in the web UI (`UpsertZone`).
 - Drag a speaker into a room or out of all rooms (`MoveClient`).
 - Pick what a room plays, or nothing (`RouteZone`).
+- Delete a room, with a second click to confirm (`DeleteZone`).
+- Forget an offline speaker from its settings (`ForgetClient`).
 
 ## Driving it with bounce-local
 
@@ -54,6 +58,19 @@ Preconditions:
   `$B api POST /api/admin '{"RouteZone":{"zone":1,"source":null}}'`, then
   wait for `.reported.player == "Idle"`. Check the WAV size with
   `stat -c %s` twice, 2 s apart. It no longer grows.
+- **Delete.** With client 1 playing in zone 1, run
+  `$B api POST /api/admin '{"DeleteZone":{"zone":1}}'`, then
+  `$B wait '(.zones | map(.id) | index(1) == null) and (.clients[] | select(.id == "'$C1'") | .zone == null and .reported.player == "Idle")'`.
+  Restart the server with `$B stop server` and `$B start server`, and wait
+  for both clients online. Zone 1 is still gone.
+- **Forget an online speaker.** Run
+  `$B api POST /api/admin '{"ForgetClient":{"client":"'$C2'"}}'`. It
+  returns 202, but `$B wait '.clients | length == 2'` still holds and
+  `server.log` has `not forgetting online client`.
+- **Forget an offline speaker.** Run `$B stop client-2`, wait for
+  `.online == false` on client 2, then send the same `ForgetClient`. Run
+  `$B wait '.clients | map(.id) | index("'$C2'") == null'`. Then
+  `$B start client-2` and wait for it online again with `.zone == null`.
 - **Proof.** Keep `api.log`, the `peak` output, and the WAV listing for
   both clients. Then run `$B down`.
 

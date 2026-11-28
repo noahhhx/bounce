@@ -25,9 +25,10 @@ use sha1::{Digest, Sha1};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
+use bounce_common::api::{SourceKind, TrackMetadata};
 use bounce_common::zone::Volume;
 
-use super::{Source, SourceControl, SourceEvent, SourceKind, SourceOutput, TrackMetadata};
+use super::{Source, SourceControl, SourceEvent, SourceOutput};
 
 pub struct SpotifyConfig {
     /// The name shown in the Spotify app's device picker. One device for the

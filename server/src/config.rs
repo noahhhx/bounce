@@ -9,11 +9,15 @@ pub struct Config {
     /// `--listen <addr>` for client sessions, default `0.0.0.0:7700`. Port 0
     /// picks a free port.
     pub listen: SocketAddr,
-    /// `--http <addr>` for release artifacts and the API in
+    /// `--http <addr>` for the web UI, release artifacts and the API in
     /// [`crate::http`], default `0.0.0.0:7701`. Port 0 picks a free port.
     pub http: SocketAddr,
     /// `--data-dir <path>`, default `/var/lib/bounce`.
     pub data_dir: PathBuf,
+    /// `--web-dir <path>`, default `/usr/share/bounce/web`. The built web
+    /// UI (`trunk build --release` in `web/` writes it to `web/dist`),
+    /// served at `/` on the HTTP address.
+    pub web_dir: PathBuf,
     /// Off with `--no-mdns`.
     pub advertise: bool,
     /// `--source spotify:<device name>` or `--source test-tone`, repeatable,
@@ -42,6 +46,7 @@ impl Config {
         let mut listen = SocketAddr::from(([0, 0, 0, 0], 7700));
         let mut http = SocketAddr::from(([0, 0, 0, 0], 7701));
         let mut data_dir = PathBuf::from("/var/lib/bounce");
+        let mut web_dir = PathBuf::from("/usr/share/bounce/web");
         let mut advertise = true;
         let mut sources = Vec::new();
 
@@ -51,6 +56,7 @@ impl Config {
                 "--listen" => listen = parse_addr("--listen", value("--listen")?)?,
                 "--http" => http = parse_addr("--http", value("--http")?)?,
                 "--data-dir" => data_dir = value("--data-dir")?.into(),
+                "--web-dir" => web_dir = value("--web-dir")?.into(),
                 "--no-mdns" => advertise = false,
                 "--source" => sources.push(value("--source")?),
                 _ => return Err(ConfigError::UnknownFlag(arg)),
@@ -68,6 +74,7 @@ impl Config {
             listen,
             http,
             data_dir,
+            web_dir,
             advertise,
             sources,
         })

@@ -1,14 +1,15 @@
 # Server command line
 
 ```text
-bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--no-mdns] [--source <spec>]...
+bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--web-dir <path>] [--no-mdns] [--source <spec>]...
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `--listen <addr>` | `0.0.0.0:7700` | The address speakers connect to. Port `0` picks a free port. |
-| `--http <addr>` | `0.0.0.0:7701` | The address of the [HTTP API](http-api.md). Port `0` picks a free port. |
+| `--http <addr>` | `0.0.0.0:7701` | The address of the [web UI](../features/web-ui.md) and the [HTTP API](http-api.md). Port `0` picks a free port. |
 | `--data-dir <path>` | `/var/lib/bounce` | The directory for saved state. The server creates it if it does not exist. |
+| `--web-dir <path>` | `/usr/share/bounce/web` | The built [web UI](../features/web-ui.md), served at `/`. |
 | `--no-mdns` | Off | Do not advertise the server to speakers over mDNS. Speakers then need `--server`. |
 | `--source <spec>` | `spotify:Bounce` | A source. Repeat the option to add more. Source IDs follow the order of the options, from `0`. |
 
@@ -37,7 +38,7 @@ example `RUST_LOG=debug`. The default is `info`.
 
 | Path | Contents |
 |---|---|
-| `<data-dir>/fleet.json` | Speakers, zones, and speaker names. |
+| `<data-dir>/fleet.json` | Speakers, zones, speaker names, and output latencies. |
 | `<data-dir>/spotify/` | Saved Spotify pairing credentials. |
 
 ## Exit status

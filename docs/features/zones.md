@@ -41,6 +41,29 @@ curl -X POST http://localhost:7701/api/admin \
 Every speaker in the zone plays source `0`. To silence the zone, send
 `"source":null`. Source IDs are in `sources[].id` from `GET /api/state`.
 
+## Delete a zone
+
+```sh
+curl -X POST http://localhost:7701/api/admin \
+	-d '{"DeleteZone":{"zone":1}}'
+```
+
+The zone's speakers stay connected, in no zone, and stop playing.
+
+## Forget a speaker
+
+The server lists every speaker it has seen, including ones that are off.
+To remove a speaker you no longer use, forget it while it is offline:
+
+```sh
+curl -X POST http://localhost:7701/api/admin \
+	-d '{"ForgetClient":{"client":"<speaker id>"}}'
+```
+
+The server drops the speaker's name, zone, and output latency. The server
+ignores this request while the speaker is online. If the speaker connects
+again later, it shows up as a new speaker with no zone.
+
 ## Rename a speaker
 
 ```sh

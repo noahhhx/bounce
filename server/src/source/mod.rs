@@ -7,12 +7,11 @@ pub mod test_tone;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
-use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use bounce_common::api::{SourceKind, TrackMetadata};
 use bounce_common::audio::{AudioFormat, Codec};
 use bounce_common::ids::{SourceId, StreamId};
 use bounce_common::zone::Volume;
@@ -40,12 +39,6 @@ pub trait Source: Send {
     /// mDNS records. Await it before the runtime shuts down: librespot's mDNS
     /// responder aborts the process if its tasks are torn down first.
     fn stop(&mut self) -> Option<JoinHandle<()>>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum SourceKind {
-    Spotify,
-    TestTone,
 }
 
 pub enum SourceConfig {
@@ -150,13 +143,4 @@ pub enum SourceEvent {
 #[derive(Debug, Clone)]
 pub enum SourceControl {
     SetVolume(Volume),
-}
-
-#[derive(Debug, Clone)]
-pub struct TrackMetadata {
-    pub title: String,
-    pub artists: Vec<String>,
-    pub album: String,
-    pub cover_url: Option<String>,
-    pub duration: Duration,
 }

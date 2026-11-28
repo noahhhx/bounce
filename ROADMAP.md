@@ -9,10 +9,11 @@ yet proven on real hardware.
    corrects DAC drift by repeating or dropping single frames, and retries a
    missing or busy device every 2 s. It is proven through PipeWire on a
    laptop, not yet on a Pi, and a real unplug is only covered by a fake.
-2. **Output latency per speaker.** The server always sends
-   `output_latency: Duration::ZERO` (`server/src/hub.rs:526`). No admin
-   request can set it, and nothing measures it. Without it, rooms with
-   different sound cards play out of sync.
+2. **Output latency per speaker.** Can be set. `SetOutputLatency` (and
+   the web UI) stores it per speaker in `fleet.json`, and the client
+   starts each chunk that much earlier. Still open: measuring it
+   automatically, and proving by ear that it lines up two different sound
+   cards. Both wait for a second, different card.
 3. **Spotify tested end to end.** `server/src/source/spotify.rs` is written
    but has never been run against a real account. The verify harness only
    uses the test tone.
@@ -47,12 +48,17 @@ yet proven on real hardware.
 
 ## Control UI
 
-9. **Web UI.** `web/src/main.rs` is `fn main() {}`. It should list speakers
-   and zones, create zones, move speakers between them, choose what each
-   zone plays, and set volume. Health alerts, logs and updates could go
-   here too.
-10. **Admin API gaps.** You can't delete a zone, remove a speaker the
-    server no longer sees, or set output latency (see item 2).
+9. **Web UI.** Done. `web/` is a Leptos page, built to wasm with Trunk
+   and served by the server at `/` from `--web-dir`. It lists speakers,
+   zones and sources, creates, renames and deletes zones, moves and
+   renames speakers, routes zones, sets zone and source volume and output
+   latency, shows logs, and forgets offline speakers. It polls
+   `/api/state` every second. Still open: health alerts (item 15),
+   updates (16–19), an Identify button once the client handles it
+   (item 11), and serving it from a package (item 8).
+10. **Admin API gaps.** Done. `DeleteZone`, `ForgetClient` (offline
+    speakers only) and `SetOutputLatency`. The API types live in
+    `common/src/api.rs`, shared by the server and the web UI.
 
 ## Speaker commands
 
@@ -146,7 +152,7 @@ an option.
 - **25** before 5–7, since it decides which platforms those cover.
 - **2–4** turn it into a working speaker system.
 - **5–7** make it installable on Pis.
-- **9** is what you'd use day to day.
+- **9** is done. **15** is the next thing it should show.
 - **11–15** make problems visible once speakers are mounted on walls.
 - **16–19** make it maintainable without SSH.
 - **20** can wait until bandwidth becomes a problem.

@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Drive the web UI of the current bounce-local run in headless Chromium.
+
+Every step acts through the page the way a person would, then waits for
+/api/state to show the result. Needs a run started with `up --clients 3`
+and Playwright; `bin/web-ui` supplies it through nix. Screenshots and the
+step trail go to the run's evidence/web/.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+RUN = Path(os.environ["RUN"])
+HTTP = os.environ["HTTP"]
+LOCAL = Path(__file__).with_name("bounce-local")
+EVIDENCE = RUN / "evidence" / "web"
+EVIDENCE.mkdir(parents=True, exist_ok=True)
+TRAIL = open(EVIDENCE / "steps.log", "w")
+
+
+def client_id(n):
+    return f"b0c0{n:028x}"
+
+
+def state():
+    with urllib.request.urlopen(f"http://{HTTP}/api/state") as response:
+        return json.load(response)
+
+
+def wait_state(label, check, timeout=10):
+    deadline = time.monotonic() + timeout
+    while True:
+        current = state()
+        if check(current):
+            log(f"ok    {label}")
+            return current
+        if time.monotonic() > deadline:
+            log(f"FAIL  {label}\n{json.dumps(current, indent=1)}")
+            sys.exit(1)
+        time.sleep(0.2)
+
+
+def log(line):
+    print(line)
+    TRAIL.write(line + "\n")
+    TRAIL.flush()
+
+
+def client(s, n):
+    return next(c for c in s["clients"] if c["id"] == client_id(n))
+
+
+def player(s, n):
+    """`Idle`, `Playing`, `Buffering` or `OutputUnavailable`."""
+    state = (client(s, n)["reported"] or {}).get("player")
+    return state if isinstance(state, str) else next(iter(state or {}), None)
+
+
+def zone_named(s, name):
+    return next((z for z in s["zones"] if z["name"] == name), None)
+
+
+def speaker(page, name):
+    """The speaker row whose name box holds `name`."""
+    index = page.evaluate(
+        """name => [...document.querySelectorAll('li.speaker')]
+            .findIndex(li => li.querySelector('input.name').value === name)""",
+        name,
+    )
+    assert index >= 0, f"no speaker named {name!r} on the page"
+    return page.locator("li.speaker").nth(index)
+
+
+def zone_card(page, name):
+    index = page.evaluate(
+        """name => [...document.querySelectorAll('article.zone')]
+            .findIndex(z => z.querySelector('input.title').value === name)""",
+        name,
+    )
+    assert index >= 0, f"no zone card named {name!r} on the page"
+    return page.locator("article.zone").nth(index)
+
+
+def settings(row):
+    details = row.locator("details.settings")
+    if details.get_attribute("open") is None:
+        details.locator("summary").click()
+    return details
+
+
+def shot(page, name):
+    page.screenshot(path=EVIDENCE / f"{name}.png", full_page=True)
+    log(f"shot  {name}.png")
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.goto(f"http://{HTTP}/")
+
+        expect(page.locator(".status")).to_have_text("3 of 3 speakers online", timeout=15000)
+        expect(page.locator("article.unassigned li.speaker")).to_have_count(3)
+        log("ok    page lists 3 online speakers, none in a zone")
+        shot(page, "1-fresh")
+
+        for n in (1, 2, 3):
+            name = page.locator("article.unassigned li.speaker").nth(n - 1).locator("input.name")
+            name.fill(f"Speaker {n}")
+            name.press("Enter")
+        wait_state(
+            "renaming speakers reaches desired.name",
+            lambda s: all(client(s, n)["desired"]["name"] == f"Speaker {n}" for n in (1, 2, 3)),
+        )
+
+        for zone in ("Kitchen", "Lounge"):
+            page.locator("form.new-zone input").fill(zone)
+            page.locator("form.new-zone button").click()
+            wait_state(f"Add zone creates {zone}", lambda s, zone=zone: zone_named(s, zone))
+        expect(page.locator("article.zone")).to_have_count(2)
+
+        for n, zone in ((1, "Kitchen"), (2, "Kitchen"), (3, "Lounge")):
+            settings(speaker(page, f"Speaker {n}")).locator("select").select_option(label=zone)
+            wait_state(
+                f"Speaker {n} moved into {zone}",
+                lambda s, n=n, zone=zone: client(s, n)["zone"] == zone_named(s, zone)["id"],
+            )
+        expect(zone_card(page, "Kitchen").locator("li.speaker")).to_have_count(2)
+        expect(page.locator("article.unassigned")).to_have_count(0)
+
+        kitchen = zone_card(page, "Kitchen")
+        kitchen.locator(".controls select").select_option(label="Test tone")
+        wait_state(
+            "routing Kitchen to the tone plays on both its speakers",
+            lambda s: all(player(s, n) == "Playing" for n in (1, 2)),
+        )
+        expect(speaker(page, "Speaker 1").locator(".meta")).to_contain_text("Playing")
+        expect(kitchen.locator(".now-playing")).to_contain_text("Test tone")
+        wait_state("Lounge stays idle", lambda s: player(s, 3) == "Idle")
+
+        kitchen.locator(".controls input[type=range]").fill("30")
+        wait_state(
+            "zone volume slider sets Kitchen to 30 and its speakers to 30",
+            lambda s: zone_named(s, "Kitchen")["volume"] == 30
+            and client(s, 1)["desired"]["volume"] == 30,
+        )
+        page.locator("article.sources input[type=range]").fill("80")
+        wait_state(
+            "source volume 80 scales Kitchen's speakers to 24",
+            lambda s: s["sources"][0]["volume"] == 80 and client(s, 2)["desired"]["volume"] == 24,
+        )
+
+        title = kitchen.locator("input.title")
+        title.fill("Kitchen and dining")
+        title.press("Enter")
+        wait_state("renaming the zone", lambda s: zone_named(s, "Kitchen and dining"))
+
+        latency = settings(speaker(page, "Speaker 2")).locator("input[type=number]")
+        latency.fill("12.5")
+        latency.press("Enter")
+        wait_state(
+            "output latency 12.5 ms reaches desired state and is applied",
+            lambda s: client(s, 2)["output_latency"] == 12500
+            and client(s, 2)["desired"]["output_latency"] == {"secs": 0, "nanos": 12_500_000}
+            and client(s, 2)["reported"]["applied"] == client(s, 2)["desired"]["revision"],
+        )
+        page.reload()
+        expect(page.locator("li.speaker")).to_have_count(3, timeout=15000)
+        expect(settings(speaker(page, "Speaker 2")).locator("input[type=number]")).to_have_value(
+            "12.5", timeout=15000
+        )
+        log("ok    latency field shows 12.5 after a reload")
+
+        logs = settings(speaker(page, "Speaker 1"))
+        logs.locator("button", has_text="Show logs").click()
+        expect(logs.locator(".logs pre")).to_contain_text("handshake accepted", timeout=10000)
+        log("ok    Show logs lists the speaker's own log lines")
+        shot(page, "2-playing")
+
+        delete = zone_card(page, "Lounge").locator("button.danger")
+        delete.click()
+        expect(delete).to_have_text("Delete zone?")
+        delete.click()
+        wait_state(
+            "deleting Lounge leaves Speaker 3 in no zone",
+            lambda s: zone_named(s, "Lounge") is None and client(s, 3)["zone"] is None,
+        )
+        expect(page.locator("article.unassigned li.speaker")).to_have_count(1)
+
+        subprocess.run([LOCAL, "stop", "client-3"], check=True)
+        wait_state("Speaker 3 goes offline", lambda s: not client(s, 3)["online"], timeout=30)
+        row = speaker(page, "Speaker 3")
+        expect(row).to_have_class("speaker offline")
+        expect(settings(speaker(page, "Speaker 1")).locator("button", has_text="Forget")).to_have_count(0)
+        forget = settings(row).locator("button.danger")
+        forget.click()
+        forget.click()
+        wait_state(
+            "forgetting the offline Speaker 3 removes it",
+            lambda s: all(c["id"] != client_id(3) for c in s["clients"]),
+        )
+        expect(page.locator(".status")).to_have_text("2 of 2 speakers online")
+        shot(page, "3-after-delete-and-forget")
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+        assert not overflow, "page scrolls sideways at phone width"
+        log("ok    no sideways scroll at 390 px")
+        shot(page, "4-phone")
+
+        page.emulate_media(color_scheme="dark")
+        page.set_viewport_size({"width": 1200, "height": 900})
+        shot(page, "5-dark")
+
+        assert not errors, f"browser errors: {errors}"
+        log("ok    no browser console errors")
+        browser.close()
+
+
+main()

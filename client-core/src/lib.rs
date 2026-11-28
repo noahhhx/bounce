@@ -19,11 +19,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bounce_common::audio::Codec;
+use bounce_common::ids::{BootId, ClientId, Version};
 use bounce_common::protocol::{
-    ClientMessage, DesiredState, Playback, PlayerState, ReportedState, ServerMessage,
+    ClientMessage, DesiredState, Hello, OutputDevice, Playback, PlayerState, ReportedState,
+    ServerMessage, PROTOCOL_VERSION,
 };
 use bounce_common::time::SinceBoot;
-use bounce_common::update::UpdateState;
+use bounce_common::update::{Target, UpdateState};
 
 use crate::clock::ClockSync;
 use crate::player::{Output, OutputSettings, PlayerHandle, PlayerInput};
@@ -41,8 +43,35 @@ pub struct Device {
     logs: Arc<Mutex<LogBuffer>>,
 }
 
-/// What the player decodes, for `Hello.codecs`.
-pub const CODECS: &[Codec] = &[Codec::PcmS16Le];
+/// The first message on every connection. The shell knows the platform
+/// facts; the core knows the protocol, its own version and what it decodes.
+#[must_use]
+pub fn hello(
+    client: ClientId,
+    boot: BootId,
+    target: Target,
+    hostname: String,
+    outputs: Vec<OutputDevice>,
+) -> Hello {
+    Hello {
+        protocol: PROTOCOL_VERSION,
+        client,
+        boot,
+        version: Version {
+            major: version_part(env!("CARGO_PKG_VERSION_MAJOR")),
+            minor: version_part(env!("CARGO_PKG_VERSION_MINOR")),
+            patch: version_part(env!("CARGO_PKG_VERSION_PATCH")),
+        },
+        target,
+        hostname,
+        outputs,
+        codecs: vec![Codec::PcmS16Le],
+    }
+}
+
+fn version_part(part: &str) -> u16 {
+    part.parse().expect("crate version parts fit in u16")
+}
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(1);
 

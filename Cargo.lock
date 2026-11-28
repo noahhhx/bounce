@@ -215,6 +215,7 @@ name = "bounce-client-core"
 version = "0.1.0"
 dependencies = [
  "bounce-common",
+ "portable-atomic",
  "tracing",
  "tracing-subscriber",
 ]

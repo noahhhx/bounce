@@ -2,8 +2,10 @@
 //! a chunk's server-clock `play_at` can be turned into a local deadline.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
+
+use portable_atomic::AtomicI64;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bounce_common::protocol::{TimeSyncReply, TimeSyncRequest};

@@ -8,7 +8,7 @@ mod sink;
 mod wav;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -19,6 +19,7 @@ use bounce_common::ids::StreamId;
 use bounce_common::protocol::PlayerState;
 use bounce_common::time::SinceBoot;
 use bounce_common::zone::Volume;
+use portable_atomic::AtomicU64;
 
 use crate::clock::{self, SharedOffset};
 use drift::{Correction, DeviceClock};

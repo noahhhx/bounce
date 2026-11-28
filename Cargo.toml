@@ -1,6 +1,7 @@
 [workspace]
 members = ["server", "client", "client-core", "web", "common"]
 resolver = "2"
+exclude = ["client-esp"]
 
 [workspace.package]
 version = "0.1.0"

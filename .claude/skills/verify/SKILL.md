@@ -24,7 +24,7 @@ It needs `curl` and `jq`, which the devenv shell provides. Outside it, run
 
 The harness depends on these flags and outputs. They are documented in
 `server/src/config.rs`, `client/src/config.rs`, `server/src/http.rs` and
-`client/src/player.rs`. If one changes, update the harness in the same
+`client-core/src/player/wav.rs`. If one changes, update the harness in the same
 change.
 
 - Server: `--listen 127.0.0.1:0 --http 127.0.0.1:0 --data-dir <dir> --no-mdns --source test-tone`.

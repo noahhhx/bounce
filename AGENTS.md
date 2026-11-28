@@ -12,6 +12,13 @@ Pi Zeros attached to speakers). The `web` crate is a Leptos UI that controls
 which clients/zones play and at what volume. The `common` crate holds the
 protocol and domain types shared across the workspace.
 
+The speaker client is split in three. `client-core` is the portable part:
+device state, clock sync, the link, the player and the log buffer, using
+only `std`. `client` is the Linux shell (ALSA, mDNS, `/etc/machine-id`),
+and the one the verify and pi-lab skills run. `client-esp` is the ESP-IDF
+shell for an ESP32-S3 with an I2S amp. It builds with its own toolchain
+and is not a workspace member, so `cargo` at the root never builds it.
+
 ## Verifying changes
 
 - `.claude/skills/verify/SKILL.md` runs the server and clients together

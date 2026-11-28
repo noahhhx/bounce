@@ -3,6 +3,7 @@
 //! QUIC means one new pair of impls here; the encoding itself lives in
 //! [`bounce_common::wire`].
 
+use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, SocketAddrV6, TcpStream};
 use std::time::{Duration, Instant};
@@ -78,6 +79,12 @@ impl Connector for Tcp {
 /// for the browser's retransmits when a query or answer is lost.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The daemon resolves a service once per interface that answers, each time
+/// with the addresses learned so far. Waiting this long after the first
+/// gathers every interface's answer, so the choice does not depend on which
+/// link answered first.
+const SETTLE: Duration = Duration::from_millis(500);
+
 impl Resolver for Server {
     fn resolve(&self) -> io::Result<SocketAddr> {
         match self {
@@ -98,25 +105,41 @@ fn discover(timeout: Duration) -> io::Result<SocketAddr> {
 
 fn browse(daemon: &ServiceDaemon, timeout: Duration) -> io::Result<SocketAddr> {
     let events = daemon.browse(MDNS_SERVICE).map_err(io::Error::other)?;
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
+    let mut found: Option<(String, BTreeSet<SocketAddr>)> = None;
     while let Ok(event) = events.recv_deadline(deadline) {
         let ServiceEvent::ServiceResolved(service) = event else {
             continue;
         };
+        let name = service.get_fullname();
         let port = service.get_port();
         let offered = service
             .get_addresses()
             .iter()
             .map(|ip| socket_addr(ip, port));
-        if let Some(server) = prefer_ipv4(offered) {
-            info!(name = service.get_fullname(), %server, "discovered server");
-            return Ok(server);
+        match &mut found {
+            None => {
+                found = Some((name.to_owned(), offered.collect()));
+                deadline = deadline.min(Instant::now() + SETTLE);
+            }
+            Some((first, addrs)) if first == name => addrs.extend(offered),
+            Some(_) => {}
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        format!("no {MDNS_SERVICE} answered within {timeout:?}"),
-    ))
+    let Some((name, addrs)) = found else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no {MDNS_SERVICE} answered within {timeout:?}"),
+        ));
+    };
+    let server = prefer_ipv4(addrs.iter().copied()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{name} offered no address"),
+        )
+    })?;
+    info!(name, %server, offered = ?addrs, "discovered server");
+    Ok(server)
 }
 
 fn socket_addr(ip: &ScopedIp, port: u16) -> SocketAddr {

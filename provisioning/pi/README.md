@@ -298,10 +298,14 @@ To join a server on this host, run it with its defaults (it listens on
 cargo run -p bounce-server -- --data-dir target/pi-lab/server --source test-tone
 ```
 
-The service discovers it over the USB link and connects to
-`10.12.0.1:7700`. The client takes the lowest IPv4 address the server
-advertises, which is the USB one on this host. It was online about 59 s
-after each reboot (2026-11-15). If the link drops, the client keeps
+The service discovers it over mDNS. It gathers answers for 500 ms
+after the first one, then takes the lowest IPv4 address offered. On this
+host that is `10.12.0.1` when the USB answer is among them. After a
+reboot, the client often looks before the host has re-enumerated the USB
+gadget. In one cycle the host registered `piusb0` 11 s after the client
+chose. The session then runs over Wi-Fi until the client next
+reconnects. In 3 cycles on 2026-11-28, one session used USB and two used
+Wi-Fi. The client was online 58 to 63 s after each reboot. If the link drops, the client keeps
 retrying discovery and rejoins once the link is back.
 
 To run a client by hand with other flags, stop the service first with

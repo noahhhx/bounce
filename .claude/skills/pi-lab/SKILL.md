@@ -68,10 +68,10 @@ It is idempotent, and it fails if the binary isn't aarch64 or the Pi can't
 load it. `bounce-client` has no `--help`, so `UnknownFlag("--help")` from
 the Pi means the binary started. `deploy` also enables
 `bounce-client.service` and restarts it on a new binary. The service
-finds a `bounce-server` on this host over mDNS on the USB link, because
-the host firewall trusts `piusb0`. Start the server with its default
-ports (7700, 7701). Over Wi-Fi it needs UDP 5353 and TCP 7700 open on the
-host, which the NixOS `bounce` aspect does. Stop the service before you run a client by hand. Without
+finds a `bounce-server` on this host over mDNS, on USB or Wi-Fi. Start the
+server with its default ports (7700, 7701). Either link can carry the
+session, depending on boot timing, and `reboot-test` names the one each
+cycle used. Stop the service before you run a client by hand. Without
 an HDMI display attached, `--output alsa` fails to open the card (`Unknown
 error 524`), as `aplay` does. Details are in the README's "Deploy
 bounce-client".
@@ -137,5 +137,6 @@ card. Do everything else.
   host's NixOS profile. Change all of them together, or none.
 - **Report what a lab run covers.** One Pi on USB isn't a house. It has
   HDMI audio only, so there's no DAC timing or speaker sound without a DAC
-  HAT or USB DAC. Its network is a lossless 0.4 ms link, unless you test
-  over Wi-Fi. Say this whenever it bears on a claim.
+  HAT or USB DAC. Its session runs over a lossless 0.4 ms USB link or
+  over Wi-Fi. Check which in the client's `discovered server` log line.
+  Say this whenever it bears on a claim.

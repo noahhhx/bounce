@@ -17,7 +17,7 @@ bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--web-dir <
 
 | Spec | Source |
 |---|---|
-| `spotify:<name>` | A Spotify Connect device named `<name>`, streaming at 320 kbit/s. |
+| `spotify:<name>` | A Spotify Connect device named `<name>`, streaming at 320 kbit/s. The first Spotify source takes pairing requests on TCP port 7702, the next on 7703, and so on. |
 | `test-tone` | A 440 Hz tone at 48 kHz with a click once per second. |
 
 ## Output

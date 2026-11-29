@@ -22,7 +22,8 @@ pub struct Config {
     pub advertise: bool,
     /// `--source spotify:<device name>` or `--source test-tone`, repeatable,
     /// default `spotify:Bounce`. [`bounce_common::ids::SourceId`]s follow
-    /// flag order from 0.
+    /// flag order from 0. The nth Spotify source takes pairing requests from
+    /// the app on TCP port `7702 + n`, so a firewall can let them in.
     pub sources: Vec<SourceConfig>,
 }
 
@@ -65,9 +66,10 @@ impl Config {
         if sources.is_empty() {
             sources.push("spotify:Bounce".to_owned());
         }
+        let mut zeroconf_ports = FIRST_ZEROCONF_PORT..;
         let sources = sources
             .into_iter()
-            .map(|spec| parse_source(spec, &data_dir))
+            .map(|spec| parse_source(spec, &data_dir, &mut zeroconf_ports))
             .collect::<Result<_, _>>()?;
 
         Ok(Self {
@@ -87,13 +89,23 @@ fn parse_addr(flag: &'static str, value: String) -> Result<SocketAddr, ConfigErr
         .map_err(|_| ConfigError::Invalid { flag, value })
 }
 
+const FIRST_ZEROCONF_PORT: u16 = 7702;
+
 /// Runs after every flag is read, so `--data-dir` may follow `--source`.
-fn parse_source(spec: String, data_dir: &Path) -> Result<SourceConfig, ConfigError> {
+fn parse_source(
+    spec: String,
+    data_dir: &Path,
+    zeroconf_ports: &mut impl Iterator<Item = u16>,
+) -> Result<SourceConfig, ConfigError> {
     match spec.split_once(':') {
         Some(("spotify", name)) if !name.is_empty() => Ok(SourceConfig::Spotify(SpotifyConfig {
             device_name: name.to_owned(),
             bitrate: Bitrate::Kbps320,
             cache_dir: data_dir.join("spotify"),
+            zeroconf_port: zeroconf_ports.next().ok_or(ConfigError::Invalid {
+                flag: "--source",
+                value: spec.clone(),
+            })?,
         })),
         None if spec == "test-tone" => Ok(SourceConfig::TestTone(TestToneConfig {
             name: "Test tone".to_owned(),
@@ -129,6 +141,22 @@ mod tests {
         let source = spotify(&config.sources[0]);
         assert_eq!(source.device_name, "Bounce");
         assert_eq!(source.cache_dir, Path::new("/var/lib/bounce/spotify"));
+        assert_eq!(source.zeroconf_port, 7702);
+    }
+
+    #[test]
+    fn each_spotify_source_pairs_on_its_own_port() {
+        let config = parse(&[
+            "--source",
+            "spotify:Den",
+            "--source",
+            "test-tone",
+            "--source",
+            "spotify:Kitchen",
+        ])
+        .unwrap();
+        assert_eq!(spotify(&config.sources[0]).zeroconf_port, 7702);
+        assert_eq!(spotify(&config.sources[2]).zeroconf_port, 7703);
     }
 
     #[test]

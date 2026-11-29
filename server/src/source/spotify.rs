@@ -38,6 +38,9 @@ pub struct SpotifyConfig {
     /// Credentials, persisted so a restart doesn't need the phone to
     /// re-pair.
     pub cache_dir: PathBuf,
+    /// Where the app sends its pairing request after finding the device
+    /// over mDNS.
+    pub zeroconf_port: u16,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -92,6 +95,7 @@ impl Source for SpotifySource {
             self.config.device_name.clone(),
             self.config.bitrate,
             self.config.cache_dir.clone(),
+            self.config.zeroconf_port,
             out,
             controls_rx,
         ));
@@ -116,6 +120,7 @@ async fn run(
     name: String,
     bitrate: Bitrate,
     cache_dir: PathBuf,
+    zeroconf_port: u16,
     out: SourceOutput,
     mut controls: UnboundedReceiver<SourceControl>,
 ) {
@@ -133,6 +138,7 @@ async fn run(
     )
     .name(name.clone())
     .device_type(DeviceType::Speaker)
+    .port(zeroconf_port)
     .launch()
     {
         Ok(discovery) => discovery,

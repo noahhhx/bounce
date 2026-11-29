@@ -51,10 +51,10 @@ network:
 |---|---|---|
 | 7700 | TCP | Speakers, for the audio stream and control messages |
 | 7701 | TCP | The web UI and the HTTP API |
+| 7702 | TCP | Spotify Connect pairing from the Spotify app |
 | 5353 | UDP | mDNS, so Spotify and the speakers can find the server |
 
-Spotify Connect also listens on a random TCP port for pairing. If your
-firewall blocks it, the device does not appear in the Spotify app.
+Each further Spotify source pairs on the next port: 7703, 7704 and so on.
 
 ## Check the server
 

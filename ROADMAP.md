@@ -14,9 +14,46 @@ yet proven on real hardware.
    starts each chunk that much earlier. Still open: measuring it
    automatically, and proving by ear that it lines up two different sound
    cards. Both wait for a second, different card.
-3. **Spotify tested end to end.** `server/src/source/spotify.rs` is written
-   but has never been run against a real account. The verify harness only
-   uses the test tone.
+3. **Spotify tested end to end.** Blocked by Spotify, and may need
+   Soloist in place of librespot. On 2026-11-29 a phone paired with a
+   laptop server over zeroconf, logged in, transferred playback and loaded
+   tracks. No track played. Spotify refuses the decryption key for every
+   track (`error audio key 0 1`), so librespot decodes the encrypted file
+   as garbage and the app skips to the next track. The account is Premium
+   (`type: premium` in librespot's trace log), so the account type is not
+   the cause. Upstream, the maintainers locked
+   [librespot#1649](https://github.com/librespot-org/librespot/issues/1649)
+   on 2026-11-07. They say playback is broken for accounts created after
+   some cutoff, the cause is on Spotify's side, it affects every librespot
+   version, and no workaround is known. 0.8.0 is the latest release. The
+   retry PR, [#1763](https://github.com/librespot-org/librespot/pull/1763),
+   does not help with code 1. The verify harness only uses the test tone.
+
+   Next steps, in order:
+
+   - Pair an older account with the current librespot source. Upstream
+     reports say the failure depends on the account, and an older UK
+     family account still played on 0.8.0.
+   - Otherwise, prototype
+     [Spotify Soloist](https://developer.spotify.com/documentation/soloist),
+     Spotify's official headless Connect client, before changing any
+     code. It is a closed-source binary with no library and no documented
+     PCM output. The likely design runs it as a child process and points
+     `--pipewire-device` at a PipeWire null sink. The server records that
+     sink's monitor as PCM for `SourceOutput::pcm`, and reads track,
+     playback and volume events from its local WebSocket API
+     (`--ws 127.0.0.1:0`). Recording the monitor is the fragile part,
+     because it relies on output behavior Spotify does not document as an
+     API. The first check is whether the recorded monitor holds real
+     audio for this account.
+   - Soloist constraints. It needs a Soloist API key at every startup,
+     and a Premium account must generate the key. Spotify's launch post
+     says other accounts, Free or Premium, can then connect. Builds
+     expire 90 days after they are built (exit code 10). The binary may
+     not be redistributed. Linux builds exist for aarch64, armv7l and
+     x86_64 only. The server host needs PipeWire or PulseAudio. The terms
+     for rebroadcasting its audio to several speakers have not been
+     read.
 4. **Sync measured on hardware.** Measure two Pis on Wi-Fi and tune the
    playout delay to match. Through PipeWire, two ALSA clients on one card
    started 0.7 to 6.4 ms apart and took about 3.5 s to slew together.

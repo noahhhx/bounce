@@ -1,7 +1,7 @@
 # Server command line
 
 ```text
-bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--web-dir <path>] [--no-mdns] [--source <spec>]...
+bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--web-dir <path>] [--no-mdns] [--source <spec>]... [--soloist <path>] [--pipewire-conf-dir <path>]
 ```
 
 | Option | Default | Description |
@@ -12,11 +12,14 @@ bounce-server [--listen <addr>] [--http <addr>] [--data-dir <path>] [--web-dir <
 | `--web-dir <path>` | `/usr/share/bounce/web` | The built [web UI](../features/web-ui.md), served at `/`. |
 | `--no-mdns` | Off | Do not advertise the server to speakers over mDNS. Speakers then need `--server`. |
 | `--source <spec>` | `test-tone` | A source. Repeat the option to add more. Source IDs follow the order of the options, from `0`. |
+| `--soloist <path>` | `soloist` | The Soloist binary that every Spotify source runs. The default finds it on `PATH`. |
+| `--pipewire-conf-dir <path>` | Off | A directory with PipeWire's `client.conf`, which the Spotify sources search first. They then search `$PIPEWIRE_CONFIG_DIR`, `/etc/pipewire` and `/usr/share/pipewire`. |
 
 ## Source specs
 
 | Spec | Source |
 |---|---|
+| `spotify:<name>` | A Spotify Connect device named `<name>`, played by [Soloist](../features/spotify.md) into a PipeWire sink named `bounce-spotify-<name-slug>`. The name needs at least one ASCII letter or digit. |
 | `test-tone` | A 440 Hz tone at 48 kHz with a click once per second. |
 
 ## Output
@@ -38,6 +41,7 @@ example `RUST_LOG=debug`. The default is `info`.
 | Path | Contents |
 |---|---|
 | `<data-dir>/fleet.json` | Speakers, zones, speaker names, and output latencies. |
+| `<data-dir>/spotify/<name-slug>/` | One Spotify source's Soloist data: the API key, the saved session, a cache, and the PipeWire config dir. |
 
 ## Exit status
 

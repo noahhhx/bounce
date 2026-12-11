@@ -182,8 +182,8 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
 
 ## S3: Soloist source
 
-- [ ] Depends on: S2.
-- [ ] Files:
+- [x] Depends on: S2.
+- [x] Files:
   - `server/src/source/spotify.rs` (new body).
   - `server/src/source/mod.rs`.
   - `server/src/config.rs` and `server/src/main.rs`.
@@ -191,7 +191,7 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     `tokio-tungstenite`.
   - `docs/features/spotify.md`, `docs/setup/server.md`,
     `docs/setup/index.md`, and `docs/reference/server.md`.
-- [ ] Change: the source has five parts.
+- [x] Change: the source has five parts.
   - **Naming.** Key each source's data dir and sink by its device name,
     not by its index. Use `<data-dir>/spotify/<name-slug>/` and the sink
     `bounce-spotify-<name-slug>`. Reordering `--source` flags then keeps
@@ -254,7 +254,10 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
 - [ ] Result: picking the device in the Spotify app plays on every
       speaker routed to the source. Pause, skip, and volume in the app
       act on those speakers.
-- [ ] Verification (unit):
+      Not ticked: no phone was available, so every action came from
+      `soloist ctl`, which sends the same Connect commands as the app.
+      The live scenarios below show each of them reaching the speakers.
+- [x] Verification (unit):
   - Reducer tests that feed in the event sequences captured in the
     prototype and assert the `SourceEvent`s that come out. Cover play,
     pause, skip, and a volume change. Cover an `idle` of 80 ms, which
@@ -266,35 +269,85 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     still sets the Soloist data dir.
   - A naming test: swapping two `--source spotify:` flags keeps each
     device's data dir.
+
+  Result (2026-12-11): `cargo test --workspace` passes, with 86 tests in
+  `bounce-server`. The reducer tests replay trimmed
+  captures of the prototype's event streams
+  (`server/src/source/spotify/fixtures/`). `cargo clippy` with the hook's
+  arguments, `cargo fmt --check` and `mkdocs build --strict` pass.
 - [ ] Verification (live), with each scenario run against the real
       account and one `bounce-client` on loopback:
   1. Pair, then play for 30 s. Pass: the client logs a stream start, and
      its output RMS is above 0.
+      Result (2026-12-11): pass. The session came from a copy of the
+      paired data dir, so no phone paired. After `soloist ctl activate` and
+      `play`, `/api/state` showed the client `Playing` on a new stream. The
+      client has no log line for a stream start, so this and the WAV stand
+      in for one. Its WAV had RMS 1906, 2405 and 2588 in three 10 s
+      windows, with a peak of 8781.
   2. Move the app's volume from 100 to 20. Pass: `/api/state` shows the
      source volume at 20, and the client's output RMS drops. The capture
      level stays flat.
+      Result (2026-12-11): pass, with `soloist ctl volume 20` as the
+      slider. `/api/state` went from 100 to 20. The client's RMS fell from
+      2518 to 480 (0.19×). The `pw-record` capture of the sink stayed at
+      4912 and 4524.
   3. Move the source volume in the web UI. Pass: the Spotify app's
      slider moves to match.
+      Result (2026-12-11): pass, read with `soloist ctl now` in place of
+      the app. `SetSourceVolume` 65 and then 35 showed Soloist at 65 and 35
+      within 1.5 s. `/api/state` ended at 35, so the echo did not loop.
   4. Pause for 5 s, then resume. Pass: one stream stop and one stream
      start. The first second after the resume contains no audio from
      before the pause.
+      Result (2026-12-11): pass. Polling `/api/state` every 100 ms saw
+      one `stream: null` and then one new stream id. The first 2 s of the new
+      WAV contained none of 6 windows of 0.1 s taken from the last 3 s of the
+      old one, so no audio from before the pause came back.
   5. Skip. Pass: `/api/state` shows the new track name.
+      Result (2026-12-11): pass. `/api/state` went from "Caraphernelia" to
+      "My Apocalypse", with its artist, album and 283 s duration. The
+      stream stayed open across the skip.
   6. Restart the server with the pairing port closed in the firewall.
      Pass: the app still lists the device and plays to it. If this
      fails, record the result here, and decide on a firewall rule before
      merge.
+      Result (2026-12-11): not run. It needs the phone and a firewall
+      rule on the host. `docs/features/spotify.md` says that it is untested.
   7. Run two `--source spotify:` devices. Pass: both appear in the app.
      Moving playback from one to the other stops the stream on the first
      and starts it on the second.
+      Result (2026-12-11): not proven. A second device needs its own
+      `.device_id`, and Soloist cannot read the stored API key under a new
+      id (`cannot read stored API key: Invalid argument`). The plaintext key
+      was not at hand to run `setup-api-key` again. With both dirs under one
+      id, the server ran two Soloists, two sinks and two `pw-record`s. Each
+      zone's client got its own stream and audio (RMS 770 and 648). Spotify
+      saw one device, though, and `activate` on the second left the first
+      active, so a transfer between two devices was not exercised.
   8. Kill the `soloist` child with `kill -9`. Pass: the source stops its
      stream, restarts Soloist within 30 s, and plays again after you
      pick the device.
+      Result (2026-12-11): pass. `/api/state` showed no stream half a
+      second after the `kill -9`. Soloist was back after 1.1 s and 1.2 s in
+      two runs. After `activate` and `play` there was a new stream.
   9. Kill the server with `kill -9`. Pass: no `soloist` or `pw-record`
      process remains.
+      Result (2026-12-11): pass, with two sources. No `soloist`,
+      crashpad handler or `pw-record` was left 1.5 s after `kill -9`.
   10. On Raspberry Pi OS Trixie or Debian 13, start a Soloist source
       without `--pipewire-conf-dir`. Pass: Soloist logs
       `PipeWire: device: bounce-spotify-<name-slug>`.
-- [ ] Verification (perf):
+      Result (2026-12-11): pass in a `debian:trixie` container (glibc
+      2.41, PipeWire 1.4.2), with the host's Nix-built server and Soloist
+      mounted in, and not on a Pi. With no `--pipewire-conf-dir`, the server
+      found `/usr/share/pipewire/client.conf`, built the config dir, and
+      Soloist logged `Using Pipewire` and
+      `PipeWire: device: bounce-spotify-docker-test`. Soloist logs these
+      only with `RUST_LOG=debug`, which makes the server pass `-v`. Soloist
+      stayed in `buffering` for the 8 s of the run, so no audio reached
+      the sink there.
+- [x] Verification (perf):
   - Over 60 s of playback, measure the CPU of the server, `soloist`,
     and `pw-record` together with `pidstat`. Record the number here.
     This PR fails the box if the total is above 25% of one laptop core.
@@ -304,6 +357,23 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     PR fails the box if any gap is longer than 250 ms. That is
     `MAX_SLIP` in `server/src/broadcast.rs`, and a longer gap restarts
     the broadcast timeline.
+
+  Result (2026-12-11), release build with one client on loopback.
+  `pidstat` is not installed, so the CPU comes from `utime + stime` in
+  `/proc/<pid>/stat` over 60 s of playback.
+
+  | Process | CPU, % of one core |
+  |---|---|
+  | `bounce-server` | 0.93 |
+  | `soloist` | 2.12 |
+  | `pw-record` | 0.47 |
+  | Total | 3.52 |
+
+  A debug build of the server used 5.0% for itself, 7.3% in total. Both
+  are under the 25% budget. The server read `pw-record` 216 times in every
+  5 s window, about 4 KB each, and the longest gap between two reads was
+  43 ms in all 12 windows. That is under the 250 ms limit. The gap log was
+  a temporary change that is not in the commit.
 - [ ] Operator review before merge. S3 changes how the user pairs and
       sets up the device.
 

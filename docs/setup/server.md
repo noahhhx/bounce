@@ -39,8 +39,9 @@ When both ports are open, the server prints one line:
 bounce-server ready session=0.0.0.0:7700 http=0.0.0.0:7701
 ```
 
-The server plays a test tone by default. The Spotify source is being
-rebuilt on Soloist, so `--source spotify:<name>` is not available yet.
+The server plays a test tone by default. To cast from the Spotify app
+instead, add a Spotify source. It needs PipeWire, the Soloist binary and an
+API key. See [Spotify Connect](../features/spotify.md).
 
 ## Open the ports
 
@@ -52,6 +53,9 @@ network:
 | 7700 | TCP | Speakers, for the audio stream and control messages |
 | 7701 | TCP | The web UI and the HTTP API |
 | 5353 | UDP | mDNS, so the speakers can find the server |
+
+A Spotify source needs the app to reach the server host to pair the first
+time. See [Spotify Connect](../features/spotify.md#pairing-and-the-firewall).
 
 ## Check the server
 

@@ -14,7 +14,9 @@ local network. Set up the server first, then add the speakers.
 - A Linux device for each speaker.
 - A Rust toolchain to build Bounce from source. Bounce has no prebuilt
   packages yet.
-- A Spotify Premium account to cast from the Spotify app.
+- To cast from the Spotify app: a Spotify Premium account, PipeWire on the
+  server host, and Spotify's Soloist binary. See
+  [Spotify Connect](../features/spotify.md).
 - A network that passes multicast DNS (mDNS) traffic. Spotify uses mDNS to
   find the server, and speakers use it to find the server too. Without
   mDNS, give each speaker the server's address with `--server`.

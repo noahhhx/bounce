@@ -24,6 +24,7 @@ use bounce_server::hub::{Effect, Hub, HubEvent};
 use bounce_server::mdns;
 use bounce_server::session::{self, AudioLane, Outbox, SessionEvent, SessionId};
 use bounce_server::snapshot::{self, Snapshot};
+use bounce_server::source::spotify::SpotifySource;
 use bounce_server::source::test_tone::TestToneSource;
 use bounce_server::source::{Pcm, Source, SourceConfig, SourceOutput};
 use bounce_server::telemetry::{MemoryStore, Retention, Telemetry};
@@ -209,6 +210,7 @@ fn start_sources(
         tokio::spawn(broadcast(id, pcm_rx, subscriptions_rx));
         routing.broadcasters.insert(id, subscriptions_tx);
         let mut source: Box<dyn Source> = match source_config {
+            SourceConfig::Spotify(c) => Box::new(SpotifySource::new(c)),
             SourceConfig::TestTone(c) => Box::new(TestToneSource::new(c)),
         };
         source.start(SourceOutput::new(

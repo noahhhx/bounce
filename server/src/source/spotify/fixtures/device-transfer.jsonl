@@ -1,0 +1,16 @@
+0 {"type":"auth_state","logged_in":false,"device_name":"bounce soloist test"}
+43854 {"type":"auth_state","logged_in":true,"device_name":"bounce soloist test"}
+44134 {"type":"track_changed","item":{"uri":"spotify:track:6RObeP8IVb4X4nCLUCJ9Dx","entity_type":"track","decorations":{"playback":{"duration_ms":229120}}}}
+44134 {"type":"playback_changed","status":"playing"}
+44134 {"type":"playback_state","status":"playing","item":{"uri":"spotify:track:6RObeP8IVb4X4nCLUCJ9Dx","entity_type":"track","decorations":{"playback":{"duration_ms":229120}}},"volume":40}
+44215 {"type":"playback_changed","status":"idle"}
+44215 {"type":"playback_state","status":"idle","item":{"uri":"","entity_type":"","decorations":{}},"volume":40}
+44369 {"type":"track_changed","item":{"uri":"spotify:track:6RObeP8IVb4X4nCLUCJ9Dx","entity_type":"track","decorations":{"identity":{"name":"Second & Sebring"},"visual_identity":{"cover":[{"url":"https://i.scdn.co/image/ab67616d000048514d9779d9ab3ddf6877bca573","size":"small"},{"url":"https://i.scdn.co/image/ab67616d0000b2734d9779d9ab3ddf6877bca573","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:5I01RpDS7Thw5zEABRTgxL","entity_type":"album","decorations":{"identity":{"name":"Of Mice & Men"}}}},"creators":[{"entity":{"uri":"spotify:artist:4tususHNaR68xdgLstlGBA","entity_type":"artist","decorations":{"identity":{"name":"Of Mice & Men"}}}}],"playback":{"duration_ms":229120}}}}
+44369 {"type":"playback_changed","status":"buffering"}
+44369 {"type":"playback_state","status":"buffering","item":{"uri":"spotify:track:6RObeP8IVb4X4nCLUCJ9Dx","entity_type":"track","decorations":{"identity":{"name":"Second & Sebring"},"visual_identity":{"cover":[{"url":"https://i.scdn.co/image/ab67616d000048514d9779d9ab3ddf6877bca573","size":"small"},{"url":"https://i.scdn.co/image/ab67616d0000b2734d9779d9ab3ddf6877bca573","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:5I01RpDS7Thw5zEABRTgxL","entity_type":"album","decorations":{"identity":{"name":"Of Mice & Men"}}}},"creators":[{"entity":{"uri":"spotify:artist:4tususHNaR68xdgLstlGBA","entity_type":"artist","decorations":{"identity":{"name":"Of Mice & Men"}}}}],"playback":{"duration_ms":229120}}},"volume":40}
+44734 {"type":"playback_changed","status":"playing"}
+44734 {"type":"playback_state","status":"playing","item":{"uri":"spotify:track:6RObeP8IVb4X4nCLUCJ9Dx","entity_type":"track","decorations":{"identity":{"name":"Second & Sebring"},"visual_identity":{"cover":[{"url":"https://i.scdn.co/image/ab67616d000048514d9779d9ab3ddf6877bca573","size":"small"},{"url":"https://i.scdn.co/image/ab67616d0000b2734d9779d9ab3ddf6877bca573","size":"xlarge"}]},"parent":{"entity":{"uri":"spotify:album:5I01RpDS7Thw5zEABRTgxL","entity_type":"album","decorations":{"identity":{"name":"Of Mice & Men"}}}},"creators":[{"entity":{"uri":"spotify:artist:4tususHNaR68xdgLstlGBA","entity_type":"artist","decorations":{"identity":{"name":"Of Mice & Men"}}}}],"playback":{"duration_ms":229120}}},"volume":40}
+45491 {"type":"device_changed","device_name":"bounce soloist test"}
+47217 {"type":"volume_changed","volume":44}
+48218 {"type":"volume_changed","volume":50}
+48415 {"type":"volume_changed","volume":56}

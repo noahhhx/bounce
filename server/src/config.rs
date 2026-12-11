@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::source::spotify::SpotifyConfig;
 use crate::source::test_tone::TestToneConfig;
 use crate::source::SourceConfig;
 
@@ -19,8 +20,12 @@ pub struct Config {
     pub web_dir: PathBuf,
     /// Off with `--no-mdns`.
     pub advertise: bool,
-    /// `--source test-tone`, repeatable, default `test-tone`.
-    /// [`bounce_common::ids::SourceId`]s follow flag order from 0.
+    /// `--source spotify:<device name>` or `--source test-tone`, repeatable,
+    /// default `test-tone`. [`bounce_common::ids::SourceId`]s follow flag
+    /// order from 0. A Spotify source runs `--soloist <path>`, default
+    /// `soloist` on `PATH`, and looks for `PipeWire`'s `client.conf` in
+    /// `--pipewire-conf-dir <path>` first. Its files live in
+    /// `<data-dir>/spotify/<device name slug>`.
     pub sources: Vec<SourceConfig>,
 }
 
@@ -33,15 +38,7 @@ pub const READY_PREFIX: &str = "bounce-server ready";
 pub enum ConfigError {
     UnknownFlag(String),
     MissingValue(&'static str),
-    Invalid {
-        flag: &'static str,
-        value: String,
-    },
-    Unavailable {
-        flag: &'static str,
-        value: String,
-        reason: &'static str,
-    },
+    Invalid { flag: &'static str, value: String },
 }
 
 impl Config {
@@ -54,6 +51,8 @@ impl Config {
         let mut data_dir = PathBuf::from("/var/lib/bounce");
         let mut web_dir = PathBuf::from("/usr/share/bounce/web");
         let mut advertise = true;
+        let mut soloist = PathBuf::from("soloist");
+        let mut pipewire_conf_dir: Option<PathBuf> = None;
         let mut sources = Vec::new();
 
         while let Some(arg) = args.next() {
@@ -63,6 +62,10 @@ impl Config {
                 "--http" => http = parse_addr("--http", value("--http")?)?,
                 "--data-dir" => data_dir = value("--data-dir")?.into(),
                 "--web-dir" => web_dir = value("--web-dir")?.into(),
+                "--soloist" => soloist = value("--soloist")?.into(),
+                "--pipewire-conf-dir" => {
+                    pipewire_conf_dir = Some(value("--pipewire-conf-dir")?.into());
+                }
                 "--no-mdns" => advertise = false,
                 "--source" => sources.push(value("--source")?),
                 _ => return Err(ConfigError::UnknownFlag(arg)),
@@ -71,9 +74,10 @@ impl Config {
         if sources.is_empty() {
             sources.push("test-tone".to_owned());
         }
+        let spotify_dir = data_dir.join("spotify");
         let sources = sources
             .into_iter()
-            .map(parse_source)
+            .map(|spec| parse_source(spec, &spotify_dir, &soloist, pipewire_conf_dir.as_deref()))
             .collect::<Result<_, _>>()?;
 
         Ok(Self {
@@ -93,12 +97,24 @@ fn parse_addr(flag: &'static str, value: String) -> Result<SocketAddr, ConfigErr
         .map_err(|_| ConfigError::Invalid { flag, value })
 }
 
-fn parse_source(spec: String) -> Result<SourceConfig, ConfigError> {
+/// Runs after every flag is read, so `--data-dir` may follow `--source`.
+fn parse_source(
+    spec: String,
+    spotify_dir: &Path,
+    soloist: &Path,
+    pipewire_conf_dir: Option<&Path>,
+) -> Result<SourceConfig, ConfigError> {
     match spec.split_once(':') {
-        Some(("spotify", name)) if !name.is_empty() => Err(ConfigError::Unavailable {
+        Some(("spotify", name)) => SpotifyConfig::new(
+            name.to_owned(),
+            soloist.to_owned(),
+            spotify_dir,
+            pipewire_conf_dir.map(Path::to_owned),
+        )
+        .map(SourceConfig::Spotify)
+        .ok_or(ConfigError::Invalid {
             flag: "--source",
             value: spec,
-            reason: "the Spotify source is being rebuilt on Soloist",
         }),
         None if spec == "test-tone" => Ok(SourceConfig::TestTone(TestToneConfig {
             name: "Test tone".to_owned(),
@@ -127,25 +143,67 @@ mod tests {
         assert!(matches!(config.sources[0], SourceConfig::TestTone(_)));
     }
 
-    #[test]
-    fn sources_keep_flag_order() {
-        let config = parse(&["--source", "test-tone", "--source", "test-tone"]).unwrap();
-        assert_eq!(config.sources.len(), 2);
-        assert!(config
-            .sources
-            .iter()
-            .all(|s| matches!(s, SourceConfig::TestTone(_))));
+    fn spotify(source: &SourceConfig) -> &SpotifyConfig {
+        match source {
+            SourceConfig::Spotify(config) => config,
+            SourceConfig::TestTone(_) => panic!("expected a Spotify source"),
+        }
     }
 
     #[test]
-    fn spotify_source_is_unavailable() {
-        let Err(ConfigError::Unavailable { value, reason, .. }) =
-            parse(&["--source", "spotify:Den"])
-        else {
-            panic!("expected Unavailable");
+    fn sources_keep_flag_order() {
+        let config = parse(&["--source", "test-tone", "--source", "spotify:Den"]).unwrap();
+        assert!(matches!(config.sources[0], SourceConfig::TestTone(_)));
+        assert_eq!(spotify(&config.sources[1]).device_name, "Den");
+    }
+
+    #[test]
+    fn spotify_data_follows_data_dir_given_after_source() {
+        let config = parse(&["--source", "spotify:Den", "--data-dir", "/tmp/b"]).unwrap();
+        let source = spotify(&config.sources[0]);
+        assert_eq!(source.dir, Path::new("/tmp/b/spotify/den"));
+        assert_eq!(source.sink, "bounce-spotify-den");
+    }
+
+    #[test]
+    fn swapping_spotify_sources_keeps_each_devices_data_dir() {
+        let dir_of = |args: &[&str]| -> Vec<(String, PathBuf)> {
+            let config = parse(args).unwrap();
+            config
+                .sources
+                .iter()
+                .map(|s| (spotify(s).device_name.clone(), spotify(s).dir.clone()))
+                .collect()
         };
-        assert_eq!(value, "spotify:Den");
-        assert!(reason.contains("the Spotify source is being rebuilt on Soloist"));
+        let mut forward = dir_of(&["--source", "spotify:Den", "--source", "spotify:Kitchen"]);
+        let mut swapped = dir_of(&["--source", "spotify:Kitchen", "--source", "spotify:Den"]);
+        assert_eq!(forward[0].0, "Den");
+        assert_eq!(swapped[0].0, "Kitchen");
+        forward.sort();
+        swapped.sort();
+        assert_eq!(forward, swapped);
+    }
+
+    #[test]
+    fn spotify_flags_reach_every_spotify_source() {
+        let config = parse(&[
+            "--source",
+            "spotify:Den",
+            "--soloist",
+            "/opt/soloist",
+            "--pipewire-conf-dir",
+            "/nix/pw",
+        ])
+        .unwrap();
+        let source = spotify(&config.sources[0]);
+        assert_eq!(source.soloist, Path::new("/opt/soloist"));
+        assert_eq!(
+            source.pipewire_conf_dir.as_deref(),
+            Some(Path::new("/nix/pw"))
+        );
+        let config = parse(&["--source", "spotify:Den"]).unwrap();
+        assert_eq!(spotify(&config.sources[0]).soloist, Path::new("soloist"));
+        assert_eq!(spotify(&config.sources[0]).pipewire_conf_dir, None);
     }
 
     #[test]
@@ -156,11 +214,20 @@ mod tests {
             Err(ConfigError::MissingValue("--listen"))
         ));
         assert!(matches!(
-            parse(&["--source", "spotify:"]),
-            Err(ConfigError::Invalid {
-                flag: "--source",
-                ..
-            })
+            parse(&["--soloist"]),
+            Err(ConfigError::MissingValue("--soloist"))
         ));
+        for spec in ["spotify:", "spotify:!!", "spotify", "radio"] {
+            assert!(
+                matches!(
+                    parse(&["--source", spec]),
+                    Err(ConfigError::Invalid {
+                        flag: "--source",
+                        ..
+                    })
+                ),
+                "{spec}"
+            );
+        }
     }
 }

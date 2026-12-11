@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Usage: soloist
+#
+# Verifies the Soloist-backed Spotify source with one client on loopback.
+# Runs the server with `--source spotify:<name>` on a copy of a paired Soloist
+# data dir, drives play, volume and pause with `soloist ctl`, and checks the
+# client's WAV. Skips (exit 0) when there is no paired data dir.
+#
+# Environment (defaults are for this laptop):
+#   BOUNCE_SOLOIST_DATA     paired data dir     $REPO/.devenv/state/soloist/data
+#   BOUNCE_SOLOIST_BIN      raw soloist binary  $REPO/.devenv/state/soloist/soloist
+#   BOUNCE_PIPEWIRE_CONF_DIR  dir with client.conf  <pw-record's package>/share/pipewire
+set -euo pipefail
+B=$(dirname "$(realpath "$0")")/bounce-local
+REPO=$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)
+DATA=${BOUNCE_SOLOIST_DATA:-$REPO/.devenv/state/soloist/data}
+SOLOIST=${BOUNCE_SOLOIST_BIN:-$REPO/.devenv/state/soloist/soloist}
+NAME=Verify
+
+if [[ ! -f $DATA/.device_id ]]; then
+  echo "soloist recipe: SKIPPED. No paired Soloist data dir at $DATA (set BOUNCE_SOLOIST_DATA to one that holds .device_id and a stored API key)."
+  exit 0
+fi
+[[ -x $SOLOIST ]] || { echo "soloist recipe: SKIPPED. No Soloist binary at $SOLOIST (set BOUNCE_SOLOIST_BIN, or run soloist-fetch)."; exit 0; }
+for t in pw-record jq; do command -v "$t" >/dev/null || { echo "soloist recipe: needs $t" >&2; exit 1; }; done
+PWCONF=${BOUNCE_PIPEWIRE_CONF_DIR:-$(dirname "$(dirname "$(readlink -f "$(command -v pw-record)")")")/share/pipewire}
+[[ -f $PWCONF/client.conf ]] || { echo "soloist recipe: no client.conf in $PWCONF (set BOUNCE_PIPEWIRE_CONF_DIR)" >&2; exit 1; }
+if pgrep -f -- "$DATA" >/dev/null; then
+  echo "soloist recipe: another process uses $DATA; stop it first" >&2; exit 1
+fi
+
+RUN=$("$B" up --clients 1 --spotify "$NAME" --soloist-data "$DATA" --soloist "$SOLOIST" --pipewire-conf-dir "$PWCONF" | tail -1)
+export BOUNCE_RUN=$RUN
+trap '"$B" down "$RUN" >/dev/null 2>&1 || true' EXIT
+SLUG=$(tr '[:upper:]' '[:lower:]' <<<"$NAME")
+SDIR=$RUN/state/server/spotify/$SLUG
+ctl() { "$SOLOIST" ctl -D "$SDIR" "$@"; }
+OUT=$RUN/evidence/soloist
+mkdir -p "$OUT"
+CID=$("$B" client-id 1)
+
+"$B" wait '[.clients[] | select(.online)] | length == 1' 30
+"$B" api POST /api/admin '{"UpsertZone":{"zone":1,"name":"Room"}}' >/dev/null
+"$B" api POST /api/admin "{\"MoveClient\":{\"client\":\"$CID\",\"zone\":1}}" >/dev/null
+"$B" api POST /api/admin '{"RouteZone":{"zone":1,"source":0}}' >/dev/null
+# Soloist needs a moment to be controllable after start.
+for _ in $(seq 40); do ctl now >/dev/null 2>&1 && break; sleep 0.5; done
+ctl activate >>"$OUT/ctl.log" 2>&1
+ctl play >>"$OUT/ctl.log" 2>&1
+"$B" wait '[.clients[] | select(.reported.player | type == "object" and has("Playing"))] | length == 1' 30
+
+wavpeak() { local w; w=$(ls -t "$RUN"/evidence/wav/client-1/stream-*.wav | head -1); "$B" peak "$w" "$1"; }
+# RMS of the last <secs> seconds of the newest WAV (16-bit LE, channel-interleaved).
+rms() {
+  local w; w=$(ls -t "$RUN"/evidence/wav/client-1/stream-*.wav | head -1)
+  tail -c "$(( $1 * 44100 * 2 * 2 ))" "$w" | od -An -v -t d2 -w2 | awk '{ s += $1 * $1; n++ } END { printf "%d\n", n ? sqrt(s / n) : 0 }'
+}
+sleep 6
+R100=$(rms 4); P100=$(wavpeak 4)
+echo "play:   rms=$R100 peak=$P100"
+((R100 > 0 && P100 > 0)) || { echo "FAIL: silent WAV while playing" >&2; exit 1; }
+
+ctl volume 20 >>"$OUT/ctl.log" 2>&1
+"$B" wait '.sources[0].volume == 20' 15
+sleep 10
+R20=$(rms 3)
+# The track's own loudness varies by several times from one passage to the
+# next, so the RMS ratio is reported, not asserted. The assertions are that the
+# source moved to 20 and that the speaker still plays audio.
+echo "volume: source volume 20, rms=$R20 (was $R100)"
+((R20 > 0)) || { echo "FAIL: silent WAV after the volume change" >&2; exit 1; }
+
+ctl pause >>"$OUT/ctl.log" 2>&1
+"$B" wait '.sources[0].stream == null' 15
+echo "pause:  source stream closed"
+echo "soloist recipe: PASS (evidence in $OUT and $RUN/evidence)"

@@ -82,10 +82,16 @@ api() {
 }
 
 cmd_up() {
-  local clients=2
+  local clients=2 source=test-tone extra=() spotify_name="" seed=""
   while (($#)); do
     case $1 in
       --clients) clients=$2; shift 2 ;;
+      # Run one Spotify source named <name>, seeded from a copy of the paired
+      # Soloist data dir <dir>. The original is never touched.
+      --spotify) spotify_name=$2; shift 2 ;;
+      --soloist-data) seed=$2; shift 2 ;;
+      --soloist) extra+=(--soloist "$2"); shift 2 ;;
+      --pipewire-conf-dir) extra+=(--pipewire-conf-dir "$2"); shift 2 ;;
       *) die "up: unknown flag $1" ;;
     esac
   done
@@ -102,8 +108,16 @@ cmd_up() {
   mkdir -p "$RUN"/{pids,state,evidence/wav}
   ln -sfn "$RUN" "$RUNS/current"
 
+  if [[ -n $spotify_name ]]; then
+    [[ -d $seed ]] || die "up: --spotify needs --soloist-data <paired dir>"
+    local slug
+    slug=$(tr '[:upper:]' '[:lower:]' <<<"$spotify_name" | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')
+    mkdir -p "$RUN/state/server/spotify"
+    cp -a "$seed" "$RUN/state/server/spotify/$slug"
+    source="spotify:$spotify_name"
+  fi
   spawn server "$bin/bounce-server" --listen 127.0.0.1:0 --http 127.0.0.1:0 \
-    --data-dir "$RUN/state/server" --web-dir "$web" --no-mdns --source test-tone
+    --data-dir "$RUN/state/server" --web-dir "$web" --no-mdns --source "$source" "${extra[@]}"
 
   local line session http
   line=$(await_ready 0)
@@ -322,5 +336,5 @@ case ${1:-} in
   client-id) client_id "$2" ;;
   down) shift; cmd_down "$@" ;;
   runs) ls -1t "$RUNS" 2>/dev/null | grep -v '^current$' || true ;;
-  *) die "usage: bounce-local up [--clients N] | doctor [run] | api GET|POST <path> [json] | wait <jq expr> [secs] | sync | peak <wav> [secs] | stop <name> [--kill] | start <name> | freeze <name> | thaw <name> | client-id <n> | down [run] | runs" ;;
+  *) die "usage: bounce-local up [--clients N] [--spotify NAME --soloist-data DIR [--soloist BIN] [--pipewire-conf-dir DIR]] | doctor [run] | api GET|POST <path> [json] | wait <jq expr> [secs] | sync | peak <wav> [secs] | stop <name> [--kill] | start <name> | freeze <name> | thaw <name> | client-id <n> | down [run] | runs" ;;
 esac

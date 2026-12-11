@@ -9,7 +9,8 @@ Bounce is a server that broadcasts audio to clients wired to speakers. This
 skill runs the real `bounce-server` and N real `bounce-client` processes on
 this machine and checks what they do. Every process gets its own id, data
 dir and ports. Clients write what they would play into WAV files. The
-server plays a test tone, so no phone or Spotify account is needed.
+server plays a test tone, so no phone or Spotify account is needed. The
+[Spotify recipe](#spotify-soloist-recipe) is the exception.
 
 All commands go through one script, run from the repo root:
 
@@ -84,7 +85,7 @@ To test prebuilt binaries, such as a release build, set
 `BOUNCE_BIN_DIR=<dir>`. The harness then skips `cargo build`.
 
 The server never advertises over mDNS (`--no-mdns`) and only listens on
-127.0.0.1. Spotify is not started, so no Connect device appears on the LAN
+127.0.0.1. Spotify is not started by default, so no Connect device appears on the LAN
 and no real speaker in the house can join this server.
 
 ## Doctor
@@ -155,6 +156,39 @@ spread is measured on the host wall clock, which every local process
 shares, so it includes each client's own clock-offset error. It prints
 `second <s> clients=<n> spread_us=<µs>` and writes `clicks.txt` and
 `sync.txt` to evidence.
+
+## Spotify (Soloist) recipe
+
+`bin/soloist` proves the real Spotify source, with no phone. It copies a
+paired Soloist data dir into the run's server data dir at
+`spotify/verify/`, starts the server with `--source spotify:Verify`, routes
+a zone to it, and drives it with `soloist ctl -D <that dir>`: `activate` and
+`play`, `volume 20`, then `pause`. It passes when the client's WAV has RMS
+and peak above 0 while playing, `/api/state` shows source volume 20 and the
+client still plays audio, and the source's stream closes on pause. The track's
+own loudness varies too much to assert the RMS ratio across the volume
+change, so the script prints it. The copy keeps the original untouched. The
+script runs `down` when it ends, and keeps the evidence.
+
+```sh
+devenv shell -- .claude/skills/verify/bin/soloist
+```
+
+It skips with a message, and exits 0, when no paired data dir exists. Set
+these to override the defaults for this laptop:
+
+| Variable | Default |
+|---|---|
+| `BOUNCE_SOLOIST_DATA` | `.devenv/state/soloist/data`, which must hold `.device_id` and a stored API key. See [Spotify](features/spotify.md). |
+| `BOUNCE_SOLOIST_BIN` | `.devenv/state/soloist/soloist`, the raw binary and not the devenv `soloist` wrapper, which adds `-D` and `-C`. |
+| `BOUNCE_PIPEWIRE_CONF_DIR` | The `share/pipewire` of the package that holds `pw-record`. |
+
+Make sure no other Soloist uses that data dir, because two would fight over
+it. The script refuses to start if one does. `bounce-local up` takes the
+same pieces as flags: `--spotify <name> --soloist-data <dir> [--soloist <bin>]
+[--pipewire-conf-dir <dir>]`. It needs a Premium account's pairing, so it
+cannot run in CI. A pass proves the source, the PipeWire capture and the
+broadcast to a client. It does not prove pairing from a phone.
 
 Per-feature recipes are in [features/README.md](features/README.md).
 Check that index before driving. A proof is incomplete if it skips an entry

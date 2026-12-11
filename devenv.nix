@@ -6,7 +6,7 @@ let
   # PipeWire client config for Soloist. Soloist skips PipeWire, and with it
   # --audio-device, unless it finds client.conf, which NixOS keeps in the
   # store rather than /usr/share. The rule pins Soloist's stream at unity
-  # gain: bounce applies the Spotify volume itself, as with librespot.
+  # gain: bounce applies the Spotify volume itself, as Soloist would otherwise do.
   soloistPipewireConf = pkgs.linkFarm "soloist-pipewire-conf" {
     "client.conf" = "${pkgs.pipewire}/share/pipewire/client.conf";
     "client.conf.d/50-bounce-unity.conf" = pkgs.writeText "50-bounce-unity.conf" ''
@@ -81,7 +81,7 @@ in
       ${pi.stdenv.cc}/bin/aarch64-unknown-linux-gnu-gcc "$@"
   '';
 
-  # Spotify Soloist, for testing it as a librespot replacement. Spotify
+  # Spotify Soloist, the binary behind the spotify source. Spotify
   # forbids redistributing the binary and expires each build after 90
   # days, so soloist-fetch downloads the current build into the devenv
   # state dir instead of pinning it in Nix. Run it again to update.

@@ -24,9 +24,9 @@ get worked out when a step starts. Numbers in brackets are items in
    covers it.
 5. **Spotify end to end** [3]. Play from a real account to the Pi. Done
    when a track plays and pause, skip and volume work from the phone.
-   Blocked. Spotify refuses librespot's audio keys for the test account.
-   A Soloist prototype played with that account.
-   [soloist-migration.md](soloist-migration.md) has the migration plan.
+   The Soloist source exists, and the verify skill's Soloist recipe drives
+   it with `soloist ctl`. Still open: playing from the phone, and the
+   pairing after a restart with the firewall closed.
 
 ## 2. Make two Pis play in sync
 

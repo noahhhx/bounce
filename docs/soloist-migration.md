@@ -136,8 +136,8 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
 
 ## S2: Remove librespot
 
-- [ ] Depends on: S1.
-- [ ] Files:
+- [x] Depends on: S1.
+- [x] Files:
   - `server/src/source/spotify.rs` (delete).
   - `server/src/source/mod.rs`, for `SourceConfig::Spotify` and the
     mDNS-abort note on `Source::stop`.
@@ -151,7 +151,7 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     `docs/features/spotify.md`, for the new default source and the
     removal of port 7702. `docs/features/spotify.md` says that Spotify
     is being rebuilt on Soloist.
-- [ ] Change:
+- [x] Change:
   - Delete the librespot source.
   - Drop the `librespot`, `sha1`, and `futures-util` dependencies.
   - Drop `FIRST_ZEROCONF_PORT`, `SpotifyConfig`, and `Bitrate`.
@@ -161,9 +161,9 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     "the Spotify source is being rebuilt on Soloist".
   - Keep `SourceKind::Spotify` in `common/src/api.rs`, because S3
     reuses it.
-- [ ] Result: `cargo tree -p bounce-server | grep -c librespot` prints
+- [x] Result: `cargo tree -p bounce-server | grep -c librespot` prints
       `0`.
-- [ ] Verification (unit): `cargo test --workspace` passes, and the
+- [x] Verification (unit): `cargo test --workspace` passes, and the
       clippy and rustfmt hooks pass.
   - Delete `each_spotify_source_pairs_on_its_own_port` and
     `spotify_cache_follows_data_dir_given_after_source`.
@@ -171,13 +171,13 @@ in `/tmp/soloist-proto/`, and they are not in the repo.
     `test-tone` default.
   - Rewrite `sources_keep_flag_order` with `test-tone` specs only.
   - Add a test that `spotify:Den` returns the new error.
-- [ ] Verification (live):
+- [x] Verification (live):
   - The verify skill (`.claude/skills/verify/SKILL.md`) passes with
     `--source test-tone`.
   - A plain `bounce-server` starts and plays the test tone.
   - `bounce-server --source spotify:Bounce` exits non-zero and prints
     the new error.
-- [ ] Verification (perf): none. Removing a dependency cannot make the
+- [x] Verification (perf): none. Removing a dependency cannot make the
       server slower, so a perf box could not fail.
 
 ## S3: Soloist source

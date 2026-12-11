@@ -13,7 +13,7 @@ use crate::session::AudioLane;
 
 /// How far the next chunk's slot may drift from `now + playout_delay`
 /// before the timeline restarts there. Larger than the lead a source may
-/// run ahead of real time, such as the Spotify sink's 150 ms.
+/// run ahead of real time.
 const MAX_SLIP: Duration = Duration::from_millis(250);
 
 pub struct Broadcaster {

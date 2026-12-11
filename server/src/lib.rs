@@ -1,4 +1,4 @@
-//! Task layout, on tokio because librespot needs it:
+//! Task layout:
 //!
 //! - One [`hub::Hub`] owns all fleet, zone, source, health and release
 //!   state, and is the only writer to it. Everything else sends it

@@ -1,7 +1,7 @@
 # Run the server
 
-The server is the Spotify Connect device you cast to. It sends audio to
-every speaker and keeps the list of speakers and rooms.
+The server sends audio to every speaker and keeps the list of speakers and
+rooms.
 
 ## Build the server
 
@@ -39,8 +39,8 @@ When both ports are open, the server prints one line:
 bounce-server ready session=0.0.0.0:7700 http=0.0.0.0:7701
 ```
 
-The server now shows up as a Spotify Connect device named **Bounce**. To
-use a different name, pass `--source spotify:<name>`.
+The server plays a test tone by default. The Spotify source is being
+rebuilt on Soloist, so `--source spotify:<name>` is not available yet.
 
 ## Open the ports
 
@@ -51,15 +51,12 @@ network:
 |---|---|---|
 | 7700 | TCP | Speakers, for the audio stream and control messages |
 | 7701 | TCP | The web UI and the HTTP API |
-| 7702 | TCP | Spotify Connect pairing from the Spotify app |
-| 5353 | UDP | mDNS, so Spotify and the speakers can find the server |
-
-Each further Spotify source pairs on the next port: 7703, 7704 and so on.
+| 5353 | UDP | mDNS, so the speakers can find the server |
 
 ## Check the server
 
 Open `http://localhost:7701/` in a browser. A new server shows no
-speakers, an **Add zone** box, and one Spotify source.
+speakers, an **Add zone** box, and one test tone source.
 
 To check from a terminal instead, ask the server for its state:
 

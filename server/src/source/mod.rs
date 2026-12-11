@@ -2,7 +2,6 @@
 //! turns what it receives into PCM plus events. The broadcaster downstream
 //! never learns which source produced the audio.
 
-pub mod spotify;
 pub mod test_tone;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +15,6 @@ use bounce_common::audio::{AudioFormat, Codec};
 use bounce_common::ids::{SourceId, StreamId};
 use bounce_common::zone::Volume;
 
-use self::spotify::SpotifyConfig;
 use self::test_tone::TestToneConfig;
 use crate::hub::HubEvent;
 
@@ -36,13 +34,11 @@ pub trait Source: Send {
     fn control(&mut self, control: SourceControl);
 
     /// The returned task ends once the source has released its sockets and
-    /// mDNS records. Await it before the runtime shuts down: librespot's mDNS
-    /// responder aborts the process if its tasks are torn down first.
+    /// mDNS records. Await it before the runtime shuts down.
     fn stop(&mut self) -> Option<JoinHandle<()>>;
 }
 
 pub enum SourceConfig {
-    Spotify(SpotifyConfig),
     TestTone(TestToneConfig),
 }
 

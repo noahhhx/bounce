@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -75,9 +76,26 @@ impl Config {
             sources.push("test-tone".to_owned());
         }
         let spotify_dir = data_dir.join("spotify");
+        let mut dirs = HashSet::new();
         let sources = sources
             .into_iter()
-            .map(|spec| parse_source(spec, &spotify_dir, &soloist, pipewire_conf_dir.as_deref()))
+            .map(|spec| {
+                let source = parse_source(
+                    spec.clone(),
+                    &spotify_dir,
+                    &soloist,
+                    pipewire_conf_dir.as_deref(),
+                )?;
+                match &source {
+                    SourceConfig::Spotify(s) if !dirs.insert(s.dir.clone()) => {
+                        Err(ConfigError::Invalid {
+                            flag: "--source",
+                            value: spec,
+                        })
+                    }
+                    _ => Ok(source),
+                }
+            })
             .collect::<Result<_, _>>()?;
 
         Ok(Self {
@@ -204,6 +222,19 @@ mod tests {
         let config = parse(&["--source", "spotify:Den"]).unwrap();
         assert_eq!(spotify(&config.sources[0]).soloist, Path::new("soloist"));
         assert_eq!(spotify(&config.sources[0]).pipewire_conf_dir, None);
+    }
+
+    #[test]
+    fn rejects_spotify_sources_whose_names_share_a_slug() {
+        assert!(matches!(
+            parse(&[
+                "--source",
+                "spotify:Living Room",
+                "--source",
+                "spotify:living-room"
+            ]),
+            Err(ConfigError::Invalid { flag: "--source", value }) if value == "spotify:living-room"
+        ));
     }
 
     #[test]

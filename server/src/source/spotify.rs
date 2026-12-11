@@ -197,8 +197,8 @@ async fn run(
             _ = &mut stop => None,
             Err(exit) = session(&config, &out, &mut reducer, &mut controls, &mut children) => Some(exit),
         };
-        children.interrupt().await;
         apply(&out, reducer.step(Instant::now(), Input::Disconnected).0);
+        children.interrupt().await;
 
         match exit {
             None => return,
@@ -308,9 +308,13 @@ async fn session(
         mut recording,
         port,
     } = launch(config, children).await?;
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}"))
-        .await
-        .map_err(|e| failed("connecting to Soloist", &e))?;
+    let (mut socket, _) = timeout(
+        PORT_WAIT,
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")),
+    )
+    .await
+    .map_err(|_| Exit::Failed("connecting to Soloist timed out".to_owned()))?
+    .map_err(|e| failed("connecting to Soloist", &e))?;
     info!("spotify {name}: Soloist is up on port {port}");
 
     let mut frames = Frames::default();
@@ -337,14 +341,21 @@ async fn session(
             }
             frame = socket.next() => match frame {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str(text.as_str()) {
-                    Ok(Event::Other) | Err(_) => {
+                    Ok(Event::Other) => {
                         debug!("spotify {name}: ignoring {:.160}", text.as_str());
                         continue;
                     }
                     Ok(event) => Input::Event(event),
+                    Err(e) => {
+                        warn!("spotify {name}: unparsed event ({e}): {:.160}", text.as_str());
+                        continue;
+                    }
                 },
                 Some(Ok(Message::Close(_)) | Err(_)) | None => {
-                    return Err(Exit::Failed("Soloist closed the WebSocket".to_owned()));
+                    return Err(match timeout(Duration::from_secs(1), soloist.wait()).await {
+                        Ok(status) => soloist_exit(status),
+                        Err(_) => Exit::Failed("Soloist closed the WebSocket".to_owned()),
+                    });
                 }
                 Some(Ok(_)) => continue,
             },

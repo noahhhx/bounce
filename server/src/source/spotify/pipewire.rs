@@ -5,7 +5,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::process;
+use tokio::time::timeout;
+
+use super::{process, PORT_WAIT};
 
 const CLIENT_CONF: &str = "client.conf";
 
@@ -81,10 +83,12 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
 ///
 /// If `pw-cli` is missing or fails.
 pub async fn ensure_sink(sink: &str, description: &str) -> io::Result<()> {
-    let nodes = process::command("pw-cli")
-        .args(["ls", "Node"])
-        .output()
-        .await?;
+    let nodes = timeout(
+        PORT_WAIT,
+        process::command("pw-cli").args(["ls", "Node"]).output(),
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "pw-cli ls Node timed out"))??;
     if !nodes.status.success() {
         return Err(io::Error::other(format!(
             "pw-cli ls Node: {}",
@@ -95,15 +99,19 @@ pub async fn ensure_sink(sink: &str, description: &str) -> io::Result<()> {
         return Ok(());
     }
     let description = description.replace('\\', "\\\\").replace('"', "\\\"");
-    let created = process::command("pw-cli")
-        .args(["create-node", "adapter"])
-        .arg(format!(
-            "{{ factory.name=support.null-audio-sink node.name={sink} \
-             node.description=\"{description}\" media.class=Audio/Sink \
-             audio.position=[ FL FR ] object.linger=true }}"
-        ))
-        .output()
-        .await?;
+    let created = timeout(
+        PORT_WAIT,
+        process::command("pw-cli")
+            .args(["create-node", "adapter"])
+            .arg(format!(
+                "{{ factory.name=support.null-audio-sink node.name={sink} \
+                 node.description=\"{description}\" media.class=Audio/Sink \
+                 audio.position=[ FL FR ] object.linger=true }}"
+            ))
+            .output(),
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "pw-cli create-node timed out"))??;
     if created.status.success() {
         Ok(())
     } else {

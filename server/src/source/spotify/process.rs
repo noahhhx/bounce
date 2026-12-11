@@ -11,14 +11,21 @@ use tokio::process::{Child, Command};
 /// `kill -9`, so no Soloist is left holding the data dir.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    command.stdin(Stdio::null()).kill_on_drop(true);
-    // SAFETY: the closure runs between fork and exec and only calls prctl,
-    // which is async-signal-safe and allocates nothing.
+    command
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .process_group(0);
+    let parent = libc::pid_t::try_from(std::process::id()).unwrap_or(-1);
+    // SAFETY: the closure runs between fork and exec and only calls prctl
+    // and getppid, which are async-signal-safe and allocate nothing.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             let signal = libc::c_ulong::from(libc::SIGKILL.unsigned_abs());
             if libc::prctl(libc::PR_SET_PDEATHSIG, signal) == -1 {
                 return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
             }
             Ok(())
         });

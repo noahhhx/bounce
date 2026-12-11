@@ -24,9 +24,10 @@ get worked out when a step starts. Numbers in brackets are items in
    covers it.
 5. **Spotify end to end** [3]. Play from a real account to the Pi. Done
    when a track plays and pause, skip and volume work from the phone.
-   The Soloist source exists, and the verify skill's Soloist recipe drives
-   it with `soloist ctl`. Still open: playing from the phone, and the
-   pairing after a restart with the firewall closed.
+   Done on the laptop. The phone paired with a fresh Soloist source,
+   played, paused, resumed and moved the volume, and after a restart with
+   the pairing port closed it still played. Still open: a deliberate skip
+   from the phone, and the same on a Pi.
 
 ## 2. Make two Pis play in sync
 

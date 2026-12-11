@@ -20,14 +20,13 @@ yet proven on real hardware.
    on loopback, play, pause, skip, source volume from the web UI, and a
    killed Soloist or server all behave (`.claude/skills/verify`, recipe
    `bin/soloist`, drives them with `soloist ctl`). Its CPU use is about
-   3.5% of one core. Still open:
+   3.5% of one core.
 
-   - Picking the device in the phone's Spotify app. No phone has driven
-     it yet, and every action so far came from `soloist ctl`.
-   - Restarting the server with the pairing port closed in the firewall.
-     Soloist picks a random port at each start, so a firewall rule may not
-     be possible. The expectation is that a paired device needs no
-     inbound port, and it is untested.
+   The phone's Spotify app pairs with a fresh source and plays to it.
+   The first pairing needs Soloist's random pairing port open in the
+   firewall. After a server restart with that port closed, the app still
+   lists the device and plays to it. Still open:
+
    - Moving playback between two Spotify devices. Each needs its own API
      key under its own `.device_id`, which no test has set up.
    - A Pi or other aarch64 server. Soloist's ARM build needs glibc 2.41,

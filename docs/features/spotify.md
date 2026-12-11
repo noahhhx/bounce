@@ -94,14 +94,17 @@ flags keeps every pairing.
 
 ## Pairing and the firewall
 
-Soloist picks its zeroconf port at random each time it starts, so no fixed
-port can be opened for pairing. The first pairing needs the phone to reach
-the server host over the local network, so allow that traffic from your local
-network.
+Soloist picks its pairing port at random each time it starts, so no fixed
+port can be opened for it. The app finds the device over mDNS (UDP 5353),
+then sends its pairing request to that port. Only the first pairing needs
+it. Find the port with `ss -ltnp | grep soloist` and open it in the
+firewall until the app has paired.
 
-Whether a paired device keeps working with the pairing port closed is not
-tested yet. The expectation is that Spotify's servers reach a paired
-device without any inbound port.
+After that, the device needs no inbound port. Soloist restores the saved
+session at start, and the app lists the device and plays to it through
+Spotify's servers. This was tested on 2026-12-11. After a restart, with
+the new pairing port closed, the app listed the device after a full
+restart of the app, and played to it.
 
 ## PipeWire configuration
 

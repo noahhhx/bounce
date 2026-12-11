@@ -185,10 +185,18 @@ these to override the defaults for this laptop:
 
 Make sure no other Soloist uses that data dir, because two would fight over
 it. The script refuses to start if one does. `bounce-local up` takes the
-same pieces as flags: `--spotify <name> --soloist-data <dir> [--soloist <bin>]
-[--pipewire-conf-dir <dir>]`. It needs a Premium account's pairing, so it
-cannot run in CI. A pass proves the source, the PipeWire capture and the
-broadcast to a client. It does not prove pairing from a phone.
+same pieces as flags: `--spotify <name> [--soloist-data <dir>] [--soloist <bin>]
+[--pipewire-conf-dir <dir>]`, with the same variables and defaults. It needs
+a Premium account's pairing, so it cannot run in CI. A pass proves the
+source, the PipeWire capture and the broadcast to a client. It does not
+prove pairing from a phone.
+
+To pair from a phone, seed `up --spotify` with a dir that holds only
+`.device_id` and `credentials/api_key` copied from a paired dir. Soloist
+then logs `waiting for login`. Its pairing port is random, so find it with
+`ss -ltnp | grep soloist` and open it in the firewall for the first
+pairing. Clients write WAVs, so start an extra `bounce-client --output alsa`
+to hear it.
 
 Per-feature recipes are in [features/README.md](features/README.md).
 Check that index before driving. A proof is incomplete if it skips an entry

@@ -82,7 +82,8 @@ api() {
 }
 
 cmd_up() {
-  local clients=2 source=test-tone extra=() spotify_name="" seed=""
+  local clients=2 source=test-tone extra=() spotify_name="" seed=${BOUNCE_SOLOIST_DATA:-$REPO/.devenv/state/soloist/data}
+  local soloist=${BOUNCE_SOLOIST_BIN:-$REPO/.devenv/state/soloist/soloist} pwconf=${BOUNCE_PIPEWIRE_CONF_DIR:-}
   while (($#)); do
     case $1 in
       --clients) clients=$2; shift 2 ;;
@@ -90,8 +91,8 @@ cmd_up() {
       # Soloist data dir <dir>. The original is never touched.
       --spotify) spotify_name=$2; shift 2 ;;
       --soloist-data) seed=$2; shift 2 ;;
-      --soloist) extra+=(--soloist "$2"); shift 2 ;;
-      --pipewire-conf-dir) extra+=(--pipewire-conf-dir "$2"); shift 2 ;;
+      --soloist) soloist=$2; shift 2 ;;
+      --pipewire-conf-dir) pwconf=$2; shift 2 ;;
       *) die "up: unknown flag $1" ;;
     esac
   done
@@ -115,6 +116,8 @@ cmd_up() {
     mkdir -p "$RUN/state/server/spotify"
     cp -a "$seed" "$RUN/state/server/spotify/$slug"
     source="spotify:$spotify_name"
+    pwconf=${pwconf:-$(dirname "$(dirname "$(readlink -f "$(command -v pw-record)")")")/share/pipewire}
+    extra+=(--soloist "$soloist" --pipewire-conf-dir "$pwconf")
   fi
   spawn server "$bin/bounce-server" --listen 127.0.0.1:0 --http 127.0.0.1:0 \
     --data-dir "$RUN/state/server" --web-dir "$web" --no-mdns --source "$source" "${extra[@]}"

@@ -7,7 +7,7 @@ description = "Leptos control UI, served to the LAN for zone and volume control"
 [dependencies]
 bounce-common = { path = "../common" }
 leptos = { version = "0.8.21", features = ["csr"] }
-gloo-net = { version = "0.6.0", default-features = false, features = ["http", "json"] }
+gloo-net = { version = "0.8.0", default-features = false, features = ["http", "json"] }
 serde = "1"
 js-sys = "0.3"
 console_error_panic_hook = "0.1.7"

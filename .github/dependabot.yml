@@ -1,0 +1,41 @@
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    ignore:
+      # Must match the wasm-bindgen-cli in devenv.nix, which trunk runs.
+      - dependency-name: wasm-bindgen
+
+  - package-ecosystem: cargo
+    directory: /client-esp
+    schedule:
+      interval: monthly
+    ignore:
+      # Pinned exactly to the ESP-IDF toolchain; bump these by hand.
+      - dependency-name: "esp-idf-*"
+      - dependency-name: embuild
+    groups:
+      cargo-esp:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: monthly
+    groups:
+      docs:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

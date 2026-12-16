@@ -17,7 +17,7 @@ env_logger = { version = "0.11.11", default-features = false, features = ["human
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 libc = "0.2.190"
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect"] }
-mdns-sd = { version = "0.21.5", default-features = false, features = ["logging"] }
+mdns-sd = { version = "0.22.1", default-features = false, features = ["logging"] }
 
 [dev-dependencies]
 tokio = { version = "1.53.2", features = ["test-util"] }
